@@ -10,7 +10,7 @@ mkdir -p "$out"
 flags="-std=c++20 -Wall -Wextra -Wno-missing-field-initializers -Wshadow -fno-exceptions -fno-rtti -fno-threadsafe-statics -nostdinc++ -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -pthread"
 link="-nostdlib++ -static-libgcc -lm"
 case $mode in
-  release) flags="$flags -O2 -g1 -D_FORTIFY_SOURCE=2 -fstack-protector-strong" ;;
+  release) flags="$flags -O2 -D_FORTIFY_SOURCE=2 -fstack-protector-strong"; link="$link -s" ;; # no debug info or symbols
   debug)   flags="$flags -O0 -g3" ;;
   asan)    flags="$flags -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer" ;;
   tsan)    flags="$flags -O1 -g -fsanitize=thread" ;;
