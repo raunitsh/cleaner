@@ -80,3 +80,7 @@ programs changed something, use "Rescan this folder" or F5.
 - Fonts must have TrueType outlines, so Chinese, Japanese, Korean and emoji names
   usually show as boxes.
 - No input methods, and no right-to-left text layout.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
