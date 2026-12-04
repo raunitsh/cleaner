@@ -1,4 +1,5 @@
 # Cleaner
+<img width="1920" height="1080" alt="729272112-771d653d-66e1-4808-83d0-dd0ed8fb3625" src="https://github.com/user-attachments/assets/c24395cd-de4f-467e-9e6c-b95c57246277" />
 
 Shows what is taking up space on your drive, and lets you trash or delete it.
 
