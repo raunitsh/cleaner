@@ -6,6 +6,7 @@ Shows what is taking up space on your drive, and lets you trash or delete it.
 - Folder tree, and a treemap coloured by file type
 - Largest files, with search and filters for size, age and type
 - Written from scratch in C++ with only the C library
+- The whole program is about 200 KB
 
 ## Dependencies / Requirements
 
