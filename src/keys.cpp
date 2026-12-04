@@ -11,7 +11,7 @@ struct NamedSym {
 };
 
 u32
-keysym_char (u32 k)
+KeysymChar (u32 k)
 {
     const KeyPair *      o;
     static const u16     cyrillic[32] = {0x44e, 0x430, 0x431, 0x446, 0x434, 0x435, 0x444, 0x433, 0x445, 0x438, 0x439, 0x43a, 0x43b, 0x43c, 0x43d, 0x43e,
@@ -86,26 +86,26 @@ keysym_char (u32 k)
         return cyrillic[k - 0x6c0];
     if (k >= 0x6e0 && k <= 0x6ff)
         return cyrillic[k - 0x6e0] - 0x20u;
-    for (o = other; o < array_end (other); o++)
+    for (o = other; o < ArrayEnd (other); o++)
         if (o->from == k)
             return o->to;
     return 0;
 }
 
 u32
-keypad (u32 sym)
+Keypad (u32 sym)
 {
     static const KeyPair pad[] = {{0xff95, KEY_HOME}, {0xff96, KEY_LEFT}, {0xff97, KEY_UP}, {0xff98, KEY_RIGHT}, {0xff99, KEY_DOWN}, {0xff9a, KEY_PGUP}, {0xff9b, KEY_PGDN}, {0xff9c, KEY_END}, {0xff9f, KEY_DELETE}, {0xff8d, KEY_ENTER}};
     const KeyPair *      p;
 
-    for (p = pad; p < array_end (pad); p++)
+    for (p = pad; p < ArrayEnd (pad); p++)
         if (p->from == sym)
             return p->to;
     return sym;
 }
 
 static u32
-sym_from_name (const char * s, size_t n)
+SymFromName (const char * s, size_t n)
 {
     static const NamedSym named[] = {
         {"space", 32},
@@ -198,7 +198,7 @@ sym_from_name (const char * s, size_t n)
         return 0xffb0 + (u32) (s[3] - '0');
     if (n >= 5 && n <= 7 && s[0] == 'U') {
         for (i = 1; i < n; i++) {
-            c = lower (s[i]);
+            c = Lower (s[i]);
             if (c >= '0' && c <= '9')
                 v = v << 4 | (u32) (c - '0');
             else if (c >= 'a' && c <= 'f')
@@ -208,7 +208,7 @@ sym_from_name (const char * s, size_t n)
         }
         return 0x01000000 | v;
     }
-    for (k = named; k < array_end (named); k++)
+    for (k = named; k < ArrayEnd (named); k++)
         if (strlen (k->name) == n && !memcmp (k->name, s, n))
             return k->sym;
     for (p = latin1; *p; code++) {
@@ -221,7 +221,7 @@ sym_from_name (const char * s, size_t n)
 }
 
 static bool
-ident (char c)
+IsNameChar (char c)
 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 }
@@ -229,7 +229,7 @@ ident (char c)
 // Reads just enough of the XKB text format: key codes by name, then the symbols
 // on each key. end points at the terminating NUL.
 void
-xkb_parse (const char * text, u32 syms[256][4][4])
+XkbParse (const char * text, u32 syms[256][4][4])
 {
     struct Code {
         char name[8];
@@ -268,7 +268,7 @@ xkb_parse (const char * text, u32 syms[256][4][4])
                 v++;
             c.code = (u32) strtoul (v, nullptr, 10);
             if (c.code && c.code < 256)
-                codes.push (c);
+                codes.Push (c);
             else if (*v == '<')
                 v = strchr (v, '>');
         }
@@ -293,18 +293,18 @@ xkb_parse (const char * text, u32 syms[256][4][4])
             if (*p == '"') {        // type names may contain anything
                 q = strchr (p + 1, '"');
                 if (!q)
-                    return codes.release ();
+                    return codes.Release ();
                 p = q + 1;
             } else if (*p == '{')
                 depth++, p++;
             else if (*p == '}')
                 depth--, p++;
-            else if (ident (*p)) {
+            else if (IsNameChar (*p)) {
                 n = 0;
-                while (ident (p[n]))
+                while (IsNameChar (p[n]))
                     n++;
                 memset (word, 0, sizeof word);
-                memcpy (word, p, min (n, sizeof word - 1));
+                memcpy (word, p, Min (n, sizeof word - 1));
                 p += n;
                 if (*p == '[') {        // symbols[1]=, type[Group1]=, actions[1]=
                     p++;
@@ -330,12 +330,12 @@ xkb_parse (const char * text, u32 syms[256][4][4])
                         braces--, p++;
                     else if (*p == ',')
                         level += braces == 0, p++;
-                    else if (ident (*p)) {
+                    else if (IsNameChar (*p)) {
                         n = 0;
-                        while (ident (p[n]))
+                        while (IsNameChar (p[n]))
                             n++;
                         if (code && list_is_syms && group < 4 && level < 4 && !syms[code][group][level])
-                            syms[code][group][level] = keypad (sym_from_name (p, n));
+                            syms[code][group][level] = Keypad (SymFromName (p, n));
                         p += n;
                     } else
                         p++;
@@ -349,5 +349,5 @@ xkb_parse (const char * text, u32 syms[256][4][4])
                 p++;
         }
     }
-    codes.release ();
+    codes.Release ();
 }

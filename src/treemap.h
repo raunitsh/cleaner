@@ -12,6 +12,6 @@ struct Tile {
 };
 
 // Lays out everything below dir into area. Parents come before their children.
-void treemap_layout (const Tree * t, u32 dir, Rect area, int header, int gap, Vec<Tile> * out);
+void TreemapLayout (const Tree * t, u32 dir, Rect area, int header, int gap, Vec<Tile> * out);
 // Innermost tile under a point, or -1.
-int treemap_hit (const Vec<Tile> * tiles, int x, int y);
+int TreemapHit (const Vec<Tile> * tiles, int x, int y);

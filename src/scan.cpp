@@ -16,7 +16,7 @@ static const u64 NAME_CAP = (1ull << 32) - 1;        // committed as they are to
 // ---------------------------------------------------------------- formatting
 
 const char *
-fmt_size (u64 b, char * buf)
+FmtSize (u64 b, char * buf)
 {
     static const char * unit[] = {"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"};
     double              v;
@@ -34,7 +34,7 @@ fmt_size (u64 b, char * buf)
 }
 
 const char *
-fmt_count (u64 v, char * buf)
+FmtCount (u64 v, char * buf)
 {
     char tmp[24];
     int  n = snprintf (tmp, sizeof tmp, "%llu", (unsigned long long) v), o = 0;
@@ -50,7 +50,7 @@ fmt_count (u64 v, char * buf)
 }
 
 u64
-now_ns ()
+NowNs ()
 {
     struct timespec ts;
     clock_gettime (CLOCK_MONOTONIC, &ts);
@@ -82,7 +82,7 @@ static ExtSlot        ext_table[1024];
 static pthread_once_t ext_once = PTHREAD_ONCE_INIT;
 
 static u64
-ext_key (const char * s, size_t n)
+ExtKey (const char * s, size_t n)
 {
     size_t i;
     u64    k = 0;
@@ -94,13 +94,13 @@ ext_key (const char * s, size_t n)
     return k;
 }
 static u32
-ext_hash (u64 k)
+ExtHash (u64 k)
 {
     return (u32) ((k * 0x9E3779B97F4A7C15ull) >> 54);
 }
 
 static void
-ext_init ()
+ExtInit ()
 {
     int          c;
     const char * p;
@@ -111,8 +111,8 @@ ext_init ()
     for (c = 0; c < CAT_COUNT; c++) {
         for (p = cat_exts[c]; *p;) {
             n = strcspn (p, " ");
-            k = ext_key (p, n);
-            h = ext_hash (k);
+            k = ExtKey (p, n);
+            h = ExtHash (k);
             while (ext_table[h].key && ext_table[h].key != k)
                 h = (h + 1) & 1023;
             ext_table[h] = {k, (u8) c};
@@ -124,23 +124,23 @@ ext_init ()
 }
 
 Cat
-cat_of_ext (const char * ext)
+CatOfExt (const char * ext)
 {
     u64 k;
     u32 h;
 
-    pthread_once (&ext_once, ext_init);
-    k = ext_key (ext, strlen (ext));
+    pthread_once (&ext_once, ExtInit);
+    k = ExtKey (ext, strlen (ext));
     if (!k)
         return CAT_OTHER;
-    for (h = ext_hash (k); ext_table[h].key; h = (h + 1) & 1023)
+    for (h = ExtHash (k); ext_table[h].key; h = (h + 1) & 1023)
         if (ext_table[h].key == k)
             return (Cat) ext_table[h].cat;
     return CAT_OTHER;
 }
 
 void
-ext_of (const char * name, u32 len, char out[16])
+ExtOf (const char * name, u32 len, char out[16])
 {
     u32          dot, n, i;
     const char * so;
@@ -165,7 +165,7 @@ ext_of (const char * name, u32 len, char out[16])
     if (n > 12)
         return;
     for (i = 0; i < n; i++) {
-        c = lower (name[dot + i]);
+        c = Lower (name[dot + i]);
         if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '+')) {
             out[0] = 0;
             return;
@@ -178,7 +178,7 @@ ext_of (const char * name, u32 len, char out[16])
 // ---------------------------------------------------------------- paths
 
 void
-tree_path (const Tree * t, u32 i, Vec<char> * out)
+TreePath (const Tree * t, u32 i, Vec<char> * out)
 {
     size_t total = 1;
     u32    k, rl;
@@ -188,12 +188,12 @@ tree_path (const Tree * t, u32 i, Vec<char> * out)
     for (k = i; k != 0; k = t->nodes[k].parent)
         total += t->nodes[k].len + 1u;
     total += t->root_len;
-    out->reserve (total);
+    out->Reserve (total);
     end  = out->d + total - 1;
     *end = 0;
     for (k = i; k != 0; k = t->nodes[k].parent) {
         end -= t->nodes[k].len;
-        memcpy (end, t->name (k), t->nodes[k].len);
+        memcpy (end, t->Name (k), t->nodes[k].len);
         *--end = '/';
     }
     // "/" + "/usr" must not become "//usr"
@@ -208,7 +208,7 @@ tree_path (const Tree * t, u32 i, Vec<char> * out)
 }
 
 int
-open_long (const char * path, int flags)
+OpenLong (const char * path, int flags)
 {
     size_t len = strlen (path);
     char   part[PATH_MAX];
@@ -246,21 +246,21 @@ open_long (const char * path, int flags)
 }
 
 int
-tree_open_parent (const Tree * t, u32 i)
+TreeOpenParent (const Tree * t, u32 i)
 {
     int       fd;
     Vec<char> p = {};
 
     if (i == 0)
         return -1;
-    tree_path (t, t->nodes[i].parent, &p);
-    fd = open_long (p.d, O_PATH | O_DIRECTORY | O_CLOEXEC);
-    p.release ();
+    TreePath (t, t->nodes[i].parent, &p);
+    fd = OpenLong (p.d, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    p.Release ();
     return fd;
 }
 
 bool
-tree_is_inside (const Tree * t, u32 i, u32 dir)
+TreeIsInside (const Tree * t, u32 i, u32 dir)
 {
     while (i != NONE && i != dir)
         i = t->nodes[i].parent;
@@ -294,20 +294,20 @@ struct Worker {
 static const size_t DENTS = 256 * 1024;
 
 static u32
-clamp_time (i64 t)
+ClampTime (i64 t)
 {
     return t < 0 ? 0 : t > 0xffffffffll ? 0xffffffffu :
                                           (u32) t;
 }
 
 Node
-node_from_stat (const char * nm, const struct stat * st, u64 dev)
+NodeFromStat (const char * nm, const struct stat * st, u64 dev)
 {
     Node n = {};
     char ext[16];
 
-    n.len   = (u8) min (strlen (nm), (size_t) 255);
-    n.mtime = clamp_time (st->st_mtime);
+    n.len   = (u8) Min (strlen (nm), (size_t) 255);
+    n.mtime = ClampTime (st->st_mtime);
     n.cat   = CAT_OTHER;
     n.disk  = (u64) st->st_blocks * 512;
     if (S_ISDIR (st->st_mode)) {
@@ -319,8 +319,8 @@ node_from_stat (const char * nm, const struct stat * st, u64 dev)
         if (n.kind == K_FILE || n.kind == K_LINK)
             n.bytes = (u64) st->st_size;
         if (n.kind == K_FILE) {
-            ext_of (nm, n.len, ext);
-            n.cat = cat_of_ext (ext);
+            ExtOf (nm, n.len, ext);
+            n.cat = CatOfExt (ext);
             if (!ext[0] && (st->st_mode & 0111))
                 n.cat = CAT_PROGRAM;        // plain executables
         }
@@ -335,7 +335,7 @@ node_from_stat (const char * nm, const struct stat * st, u64 dev)
 }
 
 static void
-read_dir (Worker * w, u32 dir)
+ReadDir (Worker * w, u32 dir)
 {
     Crew *            c = w->c;
     Scan *            s = c->s;
@@ -351,12 +351,12 @@ read_dir (Worker * w, u32 dir)
     u64               disk = 0, files = 0;
     bool              bad = false;
 
-    tree_path (t, dir, &w->path);
+    TreePath (t, dir, &w->path);
     if ((w->done++ & 63) == 0 && pthread_mutex_trylock (&s->current_lock) == 0) {
         snprintf (s->current, sizeof s->current, "%s", w->path.d);
         pthread_mutex_unlock (&s->current_lock);
     }
-    fd = open_long (w->path.d, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    fd = OpenLong (w->path.d, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) {
         if (errno != ENOENT) {
             t->nodes[dir].flags |= F_DENIED;
@@ -364,10 +364,10 @@ read_dir (Worker * w, u32 dir)
         }
         return;
     }
-    w->nodes.clear ();
-    w->names.clear ();
-    w->dirs.clear ();
-    w->links.clear ();
+    w->nodes.Clear ();
+    w->names.Clear ();
+    w->dirs.Clear ();
+    w->links.Clear ();
     for (;;) {
         if (__atomic_load_n (&s->cancel, __ATOMIC_RELAXED))
             break;
@@ -389,19 +389,19 @@ read_dir (Worker * w, u32 dir)
                     bad = true;
                 continue;
             }
-            n        = node_from_stat (nm, &st, c->dev);
+            n        = NodeFromStat (nm, &st, c->dev);
             n.parent = dir;
             n.name   = (u32) w->names.n;        // made absolute below
             files += n.files;
             counted = n.disk;        // for the live display only
             if (n.flags & F_HARD) {
-                w->links.push ({(u64) st.st_ino, n.disk, n.bytes, n.name, (u32) st.st_nlink, 0, (u32) w->nodes.n});        // likewise
+                w->links.Push ({(u64) st.st_ino, n.disk, n.bytes, n.name, (u32) st.st_nlink, 0, (u32) w->nodes.n});        // likewise
                 counted /= st.st_nlink;
             }
             disk += counted;
-            w->nodes.push (n);
-            w->names.append (nm, n.len);
-            w->names.push (0);
+            w->nodes.Push (n);
+            w->names.Append (nm, n.len);
+            w->names.Push (0);
         }
     }
     close (fd);
@@ -429,7 +429,7 @@ read_dir (Worker * w, u32 dir)
     for (i = 0; i < w->nodes.n; i++) {
         w->nodes[i].name += (u32) nbase;
         if (w->nodes[i].kind == K_DIR && !(w->nodes[i].flags & F_MOUNT))
-            w->dirs.push ((u32) (base + i));
+            w->dirs.Push ((u32) (base + i));
     }
     memcpy ((void *) (t->nodes + base), (void *) w->nodes.d, w->nodes.n * sizeof (Node));
     memcpy (t->names + nbase, w->names.d, w->names.n);
@@ -441,8 +441,8 @@ read_dir (Worker * w, u32 dir)
         w->links[i].node += (u32) base, w->links[i].name += (u32) nbase;
     if (w->dirs.n || w->links.n) {
         pthread_mutex_lock (&c->lock);
-        c->links.append (w->links.d, w->links.n);
-        c->queue.append (w->dirs.d, w->dirs.n);
+        c->links.Append (w->links.d, w->links.n);
+        c->queue.Append (w->dirs.d, w->dirs.n);
         pthread_mutex_unlock (&c->lock);
         if (w->dirs.n == 1)
             pthread_cond_signal (&c->wake);
@@ -452,7 +452,7 @@ read_dir (Worker * w, u32 dir)
 }
 
 static void *
-worker_main (void * arg)
+WorkerMain (void * arg)
 {
     Worker w = {};
     Crew * c;
@@ -461,17 +461,17 @@ worker_main (void * arg)
     w.c   = (Crew *) arg;
     w.buf = (char *) malloc (DENTS);
     if (!w.buf)
-        die ("out of memory");
+        Die ("out of memory");
     c = w.c;
     pthread_mutex_lock (&c->lock);
     for (;;) {
         if (__atomic_load_n (&c->s->cancel, __ATOMIC_RELAXED))
-            c->queue.clear ();
+            c->queue.Clear ();
         if (c->queue.n) {
             dir = c->queue[--c->queue.n];
             c->busy++;
             pthread_mutex_unlock (&c->lock);
-            read_dir (&w, dir);
+            ReadDir (&w, dir);
             pthread_mutex_lock (&c->lock);
             c->busy--;
         } else if (!c->busy) {
@@ -482,17 +482,17 @@ worker_main (void * arg)
     }
     pthread_cond_broadcast (&c->wake);
     pthread_mutex_unlock (&c->lock);
-    w.nodes.release ();
-    w.names.release ();
-    w.path.release ();
-    w.dirs.release ();
-    w.links.release ();
+    w.nodes.Release ();
+    w.names.Release ();
+    w.path.Release ();
+    w.dirs.Release ();
+    w.links.Release ();
     free (w.buf);
     return nullptr;
 }
 
 static void *
-scan_main (void * arg)
+ScanMain (void * arg)
 {
     Scan *    s = (Scan *) arg;
     Tree *    t = &s->tree;
@@ -507,19 +507,19 @@ scan_main (void * arg)
     c.dev = t->dev;
     pthread_mutex_init (&c.lock, nullptr);
     pthread_cond_init (&c.wake, nullptr);
-    c.queue.push (0);
+    c.queue.Push (0);
 
-    want = (int) clamp (sysconf (_SC_NPROCESSORS_ONLN), 4l, 16l);
+    want = (int) Clamp (sysconf (_SC_NPROCESSORS_ONLN), 4l, 16l);
     got  = 0;
-    while (got < want && pthread_create (&th[got], nullptr, worker_main, &c) == 0)
+    while (got < want && pthread_create (&th[got], nullptr, WorkerMain, &c) == 0)
         got++;
     if (!got)
-        worker_main (&c);
+        WorkerMain (&c);
     for (i = 0; i < got; i++)
         pthread_join (th[i], nullptr);
-    c.queue.release ();
+    c.queue.Release ();
     t->links = c.links;
-    links_settle_fresh (t);
+    LinksSettleFresh (t);
     t->partial = c.full || __atomic_load_n (&s->cancel, __ATOMIC_RELAXED);
 
     __atomic_store_n (&s->state, SCAN_FINISHING, __ATOMIC_RELEASE);
@@ -535,9 +535,9 @@ scan_main (void * arg)
         p->files += n->files;
         p->errs += n->errs;
     }
-    tree_sort_all (t, nullptr, 0);
-    tree_summary (t, &s->sum);
-    s->ended_ns = now_ns ();
+    TreeSortAll (t, nullptr, 0);
+    TreeSummary (t, &s->sum);
+    s->ended_ns = NowNs ();
     __atomic_store_n (&s->state, SCAN_DONE, __ATOMIC_RELEASE);
     if (s->notify_fd >= 0) {
         if (write (s->notify_fd, &one, 8) < 0) {
@@ -547,7 +547,7 @@ scan_main (void * arg)
 }
 
 bool
-scan_start (Scan * s, const char * path, int notify_fd, char * err, size_t errn)
+ScanStart (Scan * s, const char * path, int notify_fd, char * err, size_t errn)
 {
     char *         real = realpath (path, nullptr);
     int            fd   = real ? open (real, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
@@ -565,7 +565,7 @@ scan_start (Scan * s, const char * path, int notify_fd, char * err, size_t errn)
         free (real);
         return false;
     }
-    scan_reset (s);
+    ScanReset (s);
     t = &s->tree;
     a = mmap (nullptr, NODE_CAP * sizeof (Node), prot, fl, -1, 0);
     b = mmap (nullptr, NAME_CAP, prot, fl, -1, 0);
@@ -593,7 +593,7 @@ scan_start (Scan * s, const char * path, int notify_fd, char * err, size_t errn)
     r->disk     = (u64) st.st_blocks * 512;
     t->dev      = (u64) st.st_dev;
     t->ino      = (u64) st.st_ino;
-    r->mtime    = clamp_time (st.st_mtime);
+    r->mtime    = ClampTime (st.st_mtime);
     t->is_mount = strcmp (real, "/") == 0 || (fstatat (fd, "..", &up, 0) == 0 && up.st_dev != st.st_dev);
     if (fstatvfs (fd, &vf) == 0) {
         t->fs_total = (u64) vf.f_blocks * vf.f_frsize;
@@ -604,12 +604,12 @@ scan_start (Scan * s, const char * path, int notify_fd, char * err, size_t errn)
     free (real);
 
     s->notify_fd  = notify_fd;
-    s->started_ns = now_ns ();
+    s->started_ns = NowNs ();
     pthread_mutex_init (&s->current_lock, nullptr);
     s->state = SCAN_RUNNING;
-    if (pthread_create (&s->thread, nullptr, scan_main, s) != 0) {
+    if (pthread_create (&s->thread, nullptr, ScanMain, s) != 0) {
         s->state = SCAN_IDLE;
-        scan_reset (s);
+        ScanReset (s);
         snprintf (err, errn, "Cannot start a thread");
         return false;
     }
@@ -618,18 +618,18 @@ scan_start (Scan * s, const char * path, int notify_fd, char * err, size_t errn)
 }
 
 int
-scan_state (Scan * s)
+GetScanState (Scan * s)
 {
     return __atomic_load_n (&s->state, __ATOMIC_ACQUIRE);
 }
 void
-scan_stop (Scan * s)
+ScanStop (Scan * s)
 {
     __atomic_store_n (&s->cancel, 1, __ATOMIC_RELAXED);
 }
 
 void
-scan_wait (Scan * s)
+ScanWait (Scan * s)
 {
     if (s->joinable)
         pthread_join (s->thread, nullptr);
@@ -637,19 +637,19 @@ scan_wait (Scan * s)
 }
 
 void
-scan_reset (Scan * s)
+ScanReset (Scan * s)
 {
     bool by_length;
 
-    scan_stop (s);
-    scan_wait (s);
+    ScanStop (s);
+    ScanWait (s);
     if (s->tree.nodes)
         munmap (s->tree.nodes, NODE_CAP * sizeof (Node));
     if (s->tree.names)
         munmap (s->tree.names, NAME_CAP);
-    s->tree.links.release ();
-    s->sum.exts.release ();
-    s->sum.skipped.release ();
+    s->tree.links.Release ();
+    s->sum.exts.Release ();
+    s->sum.skipped.Release ();
     by_length         = s->tree.by_length;        // a user preference; outlives the scan
     *s                = Scan{};
     s->tree.by_length = by_length;
@@ -657,13 +657,45 @@ scan_reset (Scan * s)
 
 // ---------------------------------------------------------------- order
 
+// Largest first; equal sizes by name.
+struct ByDisk {
+    const char * names;
+
+    bool
+    Less (const Node & a, const Node & b) const
+    {
+        return a.disk != b.disk ? a.disk > b.disk : strcmp (names + a.name, names + b.name) < 0;
+    }
+};
+
+struct ByLength {
+    const char * names;
+
+    bool
+    Less (const Node & a, const Node & b) const
+    {
+        return a.bytes != b.bytes ? a.bytes > b.bytes : strcmp (names + a.name, names + b.name) < 0;
+    }
+};
+
+struct ByTotal {
+    bool by_length;
+
+    bool
+    Less (const ExtStat & a, const ExtStat & b) const
+    {
+        u64 x = by_length ? a.bytes : a.disk, y = by_length ? b.bytes : b.disk;
+
+        return x != y ? x > y : strcmp (a.ext, b.ext) < 0;
+    }
+};
+
 void
-tree_sort_block (Tree * t, u32 dir, u32 ** track, int ntrack)
+TreeSortBlock (Tree * t, u32 dir, u32 ** track, int ntrack)
 {
     u32          first = t->nodes[dir].first, count = t->nodes[dir].count;
     u32          ids[9], v, i, j;
     int          k;
-    const char * names;
     const Node * n;
 
     if (count < 2)
@@ -672,15 +704,10 @@ tree_sort_block (Tree * t, u32 dir, u32 ** track, int ntrack)
         v      = *track[k];
         ids[k] = v != NONE && v >= first && v < first + count ? t->nodes[v].name : NONE;
     }
-    names = t->names;
     if (t->by_length)
-        sort (t->nodes + first, count, [names] (const Node & a, const Node & b) {
-            return a.bytes != b.bytes ? a.bytes > b.bytes : strcmp (names + a.name, names + b.name) < 0;
-        });
+        Sort (t->nodes + first, count, ByLength{t->names});
     else
-        sort (t->nodes + first, count, [names] (const Node & a, const Node & b) {
-            return a.disk != b.disk ? a.disk > b.disk : strcmp (names + a.name, names + b.name) < 0;
-        });
+        Sort (t->nodes + first, count, ByDisk{t->names});
     for (i = first; i < first + count; i++) {
         n = &t->nodes[i];
         for (k = 0; k < ntrack; k++)
@@ -692,35 +719,45 @@ tree_sort_block (Tree * t, u32 dir, u32 ** track, int ntrack)
 }
 
 void
-tree_sort_all (Tree * t, u32 ** track, int ntrack)
+TreeSortAll (Tree * t, u32 ** track, int ntrack)
 {
     Vec<u32>     todo = {};
     u32          d, i;
     const Node * n;
 
-    todo.push (0);
+    todo.Push (0);
     while (todo.n) {
         d = todo[--todo.n];
         t->nodes[d].flags &= (u8) ~F_STALE;
-        tree_sort_block (t, d, track, ntrack);
+        TreeSortBlock (t, d, track, ntrack);
         n = &t->nodes[d];
         for (i = n->first; i < n->first + n->count; i++)
             if (t->nodes[i].count)
-                todo.push (i);
+                todo.Push (i);
     }
-    todo.release ();
+    todo.Release ();
 }
 
 bool
-tree_has_room (const Tree * t, u64 nodes, u64 names)
+TreeHasRoom (const Tree * t, u64 nodes, u64 names)
 {
     return t->n + nodes <= NODE_CAP && t->names_n + names <= NAME_CAP;
 }
 
 // ---------------------------------------------------------------- summary
 
+static u32
+HashText (const char * text)
+{
+    u64 sum = 0xcbf29ce484222325ull;
+
+    while (*text)
+        sum = (sum ^ (u8) *text++) * 0x100000001b3ull;
+    return (u32) (sum ^ sum >> 32);
+}
+
 void
-tree_summary (const Tree * t, Summary * out)
+TreeSummary (const Tree * t, Summary * out)
 {
     Vec<ExtStat> ex = out->exts;
     Vec<u32>     sk = out->skipped;
@@ -730,28 +767,21 @@ tree_summary (const Tree * t, Summary * out)
     char         e[16];
     ExtStat      fresh;
     ExtStat *    st;
-    bool         len;
-    u32          cap  = 1024;
-    auto         hash = [] (const char * text) {
-        u64 sum = 0xcbf29ce484222325ull;
-        while (*text)
-            sum = (sum ^ (u8) *text++) * 0x100000001b3ull;
-        return (u32) (sum ^ sum >> 32);
-    };
+    u32          cap = 1024;
 
-    ex.clear ();
-    sk.clear ();
+    ex.Clear ();
+    sk.Clear ();
     *out = Summary{};
     map  = (u32 *) malloc (cap * sizeof (u32));
     if (!map)
-        die ("out of memory");
+        Die ("out of memory");
     memset (map, 0xff, cap * sizeof (u32));
     for (i = 0; i < t->n; i++) {
         n = &t->nodes[i];
         if (n->flags & F_GONE)
             continue;
         if ((n->flags & (F_DENIED | F_MOUNT)) && sk.n < 10000)
-            sk.push (i);
+            sk.Push (i);
         if (n->kind == K_DIR) {
             out->dirs++;
             continue;
@@ -762,8 +792,8 @@ tree_summary (const Tree * t, Summary * out)
         if (n->kind != K_FILE)
             continue;
         memset (e, 0, sizeof e);
-        ext_of (t->name (i), n->len, e);
-        h = hash (e) & (cap - 1);
+        ExtOf (t->Name (i), n->len, e);
+        h = HashText (e) & (cap - 1);
         while (map[h] != NONE && strcmp (ex[map[h]].ext, e) != 0)
             h = (h + 1) & (cap - 1);
         if (map[h] == NONE) {
@@ -771,7 +801,7 @@ tree_summary (const Tree * t, Summary * out)
             fresh  = {};
             memcpy (fresh.ext, e, sizeof fresh.ext);
             fresh.cat = n->cat;
-            ex.push (fresh);
+            ex.Push (fresh);
         }
         st = &ex[map[h]];
         st->disk += n->disk;
@@ -782,10 +812,10 @@ tree_summary (const Tree * t, Summary * out)
             free (map);
             map = (u32 *) malloc (cap * sizeof (u32));
             if (!map)
-                die ("out of memory");
+                Die ("out of memory");
             memset (map, 0xff, cap * sizeof (u32));
             for (k = 0; k < ex.n; k++) {
-                g = hash (ex[k].ext) & (cap - 1);
+                g = HashText (ex[k].ext) & (cap - 1);
                 while (map[g] != NONE)
                     g = (g + 1) & (cap - 1);
                 map[g] = k;
@@ -793,11 +823,7 @@ tree_summary (const Tree * t, Summary * out)
         }
     }
     free (map);
-    len = t->by_length;
-    sort (ex.d, ex.n, [len] (const ExtStat & a, const ExtStat & b) {
-        u64 x = len ? a.bytes : a.disk, y = len ? b.bytes : b.disk;
-        return x != y ? x > y : strcmp (a.ext, b.ext) < 0;
-    });
+    Sort (ex.d, ex.n, ByTotal{t->by_length});
     out->exts    = ex;
     out->skipped = sk;
 }

@@ -6,12 +6,12 @@
 #include <unistd.h>
 
 Ident
-ident_of (const struct stat * st)
+IdentOf (const struct stat * st)
 {
     return {(u64) st->st_dev, (u64) st->st_ino, (u64) st->st_size, st->st_mtim.tv_sec, st->st_mtim.tv_nsec, st->st_mode};
 }
 bool
-ident_same (const Ident & a, const Ident & b)
+IdentSame (const Ident & a, const Ident & b)
 {
     return a.dev == b.dev && a.ino == b.ino && a.size == b.size && a.sec == b.sec && a.nsec == b.nsec && (a.mode & S_IFMT) == (b.mode & S_IFMT);
 }
@@ -20,7 +20,7 @@ ident_same (const Ident & a, const Ident & b)
 
 // Adds to a directory and everything above it. Differences wrap as intended.
 static void
-bump (Tree * t, u32 dir, u64 disk, u64 bytes, u32 files, u32 errs)
+Bump (Tree * t, u32 dir, u64 disk, u64 bytes, u32 files, u32 errs)
 {
     u32    p;
     Node * n;
@@ -35,49 +35,49 @@ bump (Tree * t, u32 dir, u64 disk, u64 bytes, u32 files, u32 errs)
     }
 }
 
-// Sorts only the directories that bump touched.
+// Sorts only the directories that Bump touched.
 static void
-resort (Tree * t, u32 ** track, int ntrack)
+Resort (Tree * t, u32 ** track, int ntrack)
 {
     Vec<u32>     todo = {};
     u32          d, i;
     const Node * n;
 
     if (t->nodes[0].flags & F_STALE)
-        todo.push (0);
+        todo.Push (0);
     while (todo.n) {
         d = todo[--todo.n];
         t->nodes[d].flags &= (u8) ~F_STALE;
-        tree_sort_block (t, d, track, ntrack);
+        TreeSortBlock (t, d, track, ntrack);
         n = &t->nodes[d];
         for (i = n->first; i < n->first + n->count; i++)
             if (t->nodes[i].flags & F_STALE)
-                todo.push (i);
+                todo.Push (i);
     }
-    todo.release ();
+    todo.Release ();
 }
 
 static void
-mark_below (Tree * t, u32 i)
+MarkBelow (Tree * t, u32 i)
 {
     Vec<u32> todo = {};
     Node     n;
     u32      k;
 
-    todo.push (i);
+    todo.Push (i);
     while (todo.n) {
         n = t->nodes[todo[--todo.n]];
         for (k = n.first; k < n.first + n.count; k++) {
             t->nodes[k].flags |= F_GONE;
             if (t->nodes[k].count)
-                todo.push (k);
+                todo.Push (k);
         }
     }
-    todo.release ();
+    todo.Release ();
 }
 
 static void
-move_slot (Tree * t, u32 from, u32 to, u32 ** track, int ntrack)
+MoveSlot (Tree * t, u32 from, u32 to, u32 ** track, int ntrack)
 {
     const Node * n;
     u32          k;
@@ -93,7 +93,7 @@ move_slot (Tree * t, u32 from, u32 to, u32 ** track, int ntrack)
 }
 
 static void
-kill_slot (Tree * t, u32 i)
+KillSlot (Tree * t, u32 i)
 {
     t->nodes[i]        = Node{};
     t->nodes[i].parent = NONE;
@@ -102,7 +102,7 @@ kill_slot (Tree * t, u32 i)
 
 // Unhooks a node and returns it. What is below it is left as it was.
 static Node
-detach (Tree * t, u32 i, u32 ** track, int ntrack)
+Detach (Tree * t, u32 i, u32 ** track, int ntrack)
 {
     Node   gone = t->nodes[i];
     int    k;
@@ -110,34 +110,34 @@ detach (Tree * t, u32 i, u32 ** track, int ntrack)
     u32    last, j;
 
     for (k = 0; k < ntrack; k++)
-        if (*track[k] != NONE && tree_is_inside (t, *track[k], i))
+        if (*track[k] != NONE && TreeIsInside (t, *track[k], i))
             *track[k] = gone.parent;
-    bump (t, gone.parent, -gone.disk, -gone.bytes, -gone.files, -gone.errs);
+    Bump (t, gone.parent, -gone.disk, -gone.bytes, -gone.files, -gone.errs);
     p    = &t->nodes[gone.parent];
     last = p->first + p->count - 1;
     for (j = i; j < last; j++)
-        move_slot (t, j + 1, j, track, ntrack);
+        MoveSlot (t, j + 1, j, track, ntrack);
     p->count--;
-    kill_slot (t, last);
+    KillSlot (t, last);
     return gone;
 }
 
 // Adds a child. Children are contiguous, so the whole block moves to the end.
 static u32
-insert (Tree * t, u32 dir, Node n, const char * name, u32 ** track, int ntrack)
+Insert (Tree * t, u32 dir, Node n, const char * name, u32 ** track, int ntrack)
 {
     Node * p    = &t->nodes[dir];
     u32    base = t->n, count = p->count;
     u32    k, at;
 
     for (k = 0; k < count; k++) {
-        move_slot (t, p->first + k, base + k, track, ntrack);
-        kill_slot (t, p->first + k);
+        MoveSlot (t, p->first + k, base + k, track, ntrack);
+        KillSlot (t, p->first + k);
     }
     at       = base + count;
     n.parent = dir;
     n.name   = (u32) t->names_n;
-    n.len    = (u8) min (strlen (name), (size_t) 255);
+    n.len    = (u8) Min (strlen (name), (size_t) 255);
     memcpy (t->names + t->names_n, name, n.len);
     t->names[t->names_n + n.len] = 0;
     t->names_n += n.len + 1u;
@@ -147,34 +147,34 @@ insert (Tree * t, u32 dir, Node n, const char * name, u32 ** track, int ntrack)
     t->n += count + 1;
     p->first = base;
     p->count = count + 1;
-    bump (t, dir, n.disk, n.bytes, n.files, n.errs);
+    Bump (t, dir, n.disk, n.bytes, n.files, n.errs);
     return at;
 }
 
 static u32
-find_child (const Tree * t, u32 dir, const char * name, size_t len)
+FindChild (const Tree * t, u32 dir, const char * name, size_t len)
 {
     const Node & d = t->nodes[dir];
     u32          i;
 
     for (i = d.first; i < d.first + d.count; i++)
-        if (t->nodes[i].len == len && !memcmp (t->name (i), name, len))
+        if (t->nodes[i].len == len && !memcmp (t->Name (i), name, len))
             return i;
     return NONE;
 }
 
 static bool
-stat_node (const Tree * t, u32 i, struct stat * st)
+StatNode (const Tree * t, u32 i, struct stat * st)
 {
     int  fd, e;
     bool ok;
 
     if (i == 0)
         return stat (t->names, st) == 0;
-    fd = tree_open_parent (t, i);
+    fd = TreeOpenParent (t, i);
     if (fd < 0)
         return false;
-    ok = fstatat (fd, t->name (i), st, AT_SYMLINK_NOFOLLOW) == 0;
+    ok = fstatat (fd, t->Name (i), st, AT_SYMLINK_NOFOLLOW) == 0;
     e  = errno;
     close (fd);
     errno = e;
@@ -183,26 +183,26 @@ stat_node (const Tree * t, u32 i, struct stat * st)
 
 // A directory's own space and time stamp change as entries come and go.
 static void
-restat (Tree * t, u32 dir)
+Restat (Tree * t, u32 dir)
 {
     struct stat st;
     Node *      n = &t->nodes[dir];
     u64         own;
     u32         i;
 
-    if (n->kind != K_DIR || !stat_node (t, dir, &st) || !S_ISDIR (st.st_mode) || (u64) st.st_dev != t->dev)
+    if (n->kind != K_DIR || !StatNode (t, dir, &st) || !S_ISDIR (st.st_mode) || (u64) st.st_dev != t->dev)
         return;
     own = n->disk;
     for (i = n->first; i < n->first + n->count; i++)
         own -= t->nodes[i].disk;
-    n->mtime = (u32) clamp<i64> (st.st_mtime, 0, 0xffffffffll);
-    bump (t, dir, (u64) st.st_blocks * 512 - own, 0, 0, 0);
+    n->mtime = (u32) Clamp<i64> (st.st_mtime, 0, 0xffffffffll);
+    Bump (t, dir, (u64) st.st_blocks * 512 - own, 0, 0, 0);
 }
 
 // ---------------------------------------------------------------- hard links
 
 static bool
-path_less (const Tree * t, u32 a, u32 b)
+PathLess (const Tree * t, u32 a, u32 b)
 {
     u32 da = 0, db = 0;
     u32 i, ea, eb;
@@ -221,12 +221,31 @@ path_less (const Tree * t, u32 a, u32 b)
         return da < db;
     while (t->nodes[a].parent != t->nodes[b].parent)
         a = t->nodes[a].parent, b = t->nodes[b].parent;
-    return strcmp (t->name (a), t->name (b)) < 0;
+    return strcmp (t->Name (a), t->Name (b)) < 0;
 }
+
+struct ByName {
+    bool
+    Less (const Link & a, const Link & b) const
+    {
+        return a.name < b.name;
+    }
+};
+
+// Orders indices into a list of links.
+struct ByInode {
+    const Link * l;
+
+    bool
+    Less (u32 a, u32 b) const
+    {
+        return l[a].ino != l[b].ino ? l[a].ino < l[b].ino : l[a].name < l[b].name;
+    }
+};
 
 // Finds each link's node; NONE for names that have left the tree.
 static void
-map_links (Tree * t)
+MapLinks (Tree * t)
 {
     Vec<Link> &  l = t->links;
     size_t       i, lo, hi, m;
@@ -235,9 +254,7 @@ map_links (Tree * t)
 
     if (!l.n)
         return;
-    sort (l.d, l.n, [] (const Link & a, const Link & b) {
-        return a.name < b.name;
-    });
+    Sort (l.d, l.n, ByName{});
     for (i = 0; i < l.n; i++)
         l[i].node = NONE;
     for (at = 0; at < t->n; at++) {
@@ -259,17 +276,13 @@ map_links (Tree * t)
 }
 
 static void
-by_inode (const Tree * t, Vec<u32> * order)
+LinksByInode (const Tree * t, Vec<u32> * order)
 {
-    size_t       i;
-    const Link * l;
+    size_t i;
 
     for (i = 0; i < t->links.n; i++)
-        order->push ((u32) i);
-    l = t->links.d;
-    sort (order->d, order->n, [l] (u32 a, u32 b) {
-        return l[a].ino != l[b].ino ? l[a].ino < l[b].ino : l[a].name < l[b].name;
-    });
+        order->Push ((u32) i);
+    Sort (order->d, order->n, ByInode{t->links.d});
 }
 
 // A hard-linked file takes up space once. It is counted at its first path in
@@ -279,7 +292,7 @@ by_inode (const Tree * t, Vec<u32> * order)
 // Limit: a file that had one name when it was read is not recognised here if it
 // gets a second one later, until its own folder is read again.
 static void
-settle (Tree * t, bool fresh)
+Settle (Tree * t, bool fresh)
 {
     Vec<u32>     order = {};
     Vec<Link> &  l     = t->links;
@@ -296,15 +309,15 @@ settle (Tree * t, bool fresh)
     if (!l.n)
         return;
     if (!fresh)
-        map_links (t);
-    by_inode (t, &order);
+        MapLinks (t);
+    LinksByInode (t, &order);
     for (i = 0; i < order.n; i = j) {
         newest = 0;
         live   = 0;
         lost   = 0;
         keep   = NONE;
         for (j = i; j < order.n && l[order[j]].ino == l[order[i]].ino; j++)
-            newest = max (newest, l[order[j]].stamp);
+            newest = Max (newest, l[order[j]].stamp);
         now = {};
         for (k = i; k < j; k++) {
             seen = &l[order[k]];
@@ -315,17 +328,17 @@ settle (Tree * t, bool fresh)
                 continue;
             }
             live++;
-            if (keep == NONE || path_less (t, seen->node, keep))
+            if (keep == NONE || PathLess (t, seen->node, keep))
                 keep = seen->node;
         }
         if (!live)
             continue;
-        if (lost && stat_node (t, keep, &st) && (u64) st.st_ino == now.ino) {
+        if (lost && StatNode (t, keep, &st) && (u64) st.st_ino == now.ino) {
             now.nlink = (u32) st.st_nlink;
             now.disk  = (u64) st.st_blocks * 512;
             now.bytes = (u64) st.st_size;
         }
-        nlink = max (now.nlink, live);
+        nlink = Max (now.nlink, live);
         for (k = i; k < j; k++) {
             x = &l[order[k]];
             if (x->node == NONE)
@@ -334,7 +347,7 @@ settle (Tree * t, bool fresh)
             disk  = x->node == keep ? now.disk : 0;
             bytes = x->node == keep ? now.bytes : 0;
             if (!fresh && (n->disk != disk || n->bytes != bytes))
-                bump (t, n->parent, disk - n->disk, bytes - n->bytes, 0, 0);
+                Bump (t, n->parent, disk - n->disk, bytes - n->bytes, 0, 0);
             n->disk  = disk;
             n->bytes = bytes;
             n->flags = (u8) ((n->flags & ~(F_DUP | F_HARD)) | (nlink > 1 ? F_HARD : 0) | (x->node == keep ? 0 : F_DUP));
@@ -346,7 +359,7 @@ settle (Tree * t, bool fresh)
                 x->node = NONE;        // an ordinary file again
         }
     }
-    order.release ();
+    order.Release ();
     for (i = 0; i < l.n; i++)
         if (l[i].node != NONE)
             l[o++] = l[i];
@@ -354,13 +367,13 @@ settle (Tree * t, bool fresh)
 }
 
 void
-links_settle_fresh (Tree * t)
+LinksSettleFresh (Tree * t)
 {
-    settle (t, true);
+    Settle (t, true);
 }
 
 u64
-tree_frees (Tree * t, u32 i)
+TreeFrees (Tree * t, u32 i)
 {
     u64               frees = t->nodes[i].disk;
     const Vec<Link> * l;
@@ -372,39 +385,39 @@ tree_frees (Tree * t, u32 i)
 
     if (!t->links.n)
         return frees;
-    map_links (t);
-    by_inode (t, &order);
+    MapLinks (t);
+    LinksByInode (t, &order);
     l = &t->links;
     for (a = 0; a < order.n; a = b) {
         in      = 0;
         counted = false;
         for (b = a; b < order.n && (*l)[order[b]].ino == (*l)[order[a]].ino; b++) {
             n = (*l)[order[b]].node;
-            if (n == NONE || !tree_is_inside (t, n, i))
+            if (n == NONE || !TreeIsInside (t, n, i))
                 continue;
             in++;
             counted |= !(t->nodes[n].flags & F_DUP);
         }
         x = &(*l)[order[a]];
         if (counted && in < x->nlink)
-            frees -= min (frees, x->disk);
+            frees -= Min (frees, x->disk);
         if (!counted && in && in >= x->nlink)
             frees += x->disk;
     }
-    order.release ();
+    order.Release ();
     return frees;
 }
 
 static void
-finish (Tree * t, u32 ** track, int ntrack)
+Finish (Tree * t, u32 ** track, int ntrack)
 {
-    settle (t, false);
-    resort (t, track, ntrack);
+    Settle (t, false);
+    Resort (t, track, ntrack);
 }
 
 // Remembers what stat said about one name, replacing what was known.
 static void
-note_link (Tree * t, u32 i, const struct stat * st)
+NoteLink (Tree * t, u32 i, const struct stat * st)
 {
     const Node & n = t->nodes[i];
     size_t       k;
@@ -415,13 +428,13 @@ note_link (Tree * t, u32 i, const struct stat * st)
             break;
         }
     if (n.flags & F_HARD)
-        t->links.push ({(u64) st->st_ino, (u64) st->st_blocks * 512, (u64) st->st_size, n.name, (u32) st->st_nlink, t->stamp, NONE});
+        t->links.Push ({(u64) st->st_ino, (u64) st->st_blocks * 512, (u64) st->st_size, n.name, (u32) st->st_nlink, t->stamp, NONE});
 }
 
 // ---------------------------------------------------------------- edits
 
 void
-tree_remove (Tree * t, u32 i, u32 ** track, int ntrack)
+TreeRemove (Tree * t, u32 i, u32 ** track, int ntrack)
 {
     u32   dir;
     u32 * tr[9];
@@ -433,21 +446,21 @@ tree_remove (Tree * t, u32 i, u32 ** track, int ntrack)
     for (k = 0; k < ntrack; k++)
         tr[k] = track[k];
     tr[ntrack] = &dir;
-    mark_below (t, i);
-    detach (t, i, tr, ntrack + 1);
-    restat (t, dir);
-    finish (t, tr, ntrack + 1);
+    MarkBelow (t, i);
+    Detach (t, i, tr, ntrack + 1);
+    Restat (t, dir);
+    Finish (t, tr, ntrack + 1);
 }
 
 // Replaces one node's own values, leaving its place and children alone.
 static void
-overwrite (Tree * t, u32 i, const Node & v)
+Overwrite (Tree * t, u32 i, const Node & v)
 {
     Node * n = &t->nodes[i];
     u32    parent, name;
     u8     len, open;
 
-    bump (t, n->parent, v.disk - n->disk, v.bytes - n->bytes, v.files - n->files, v.errs - n->errs);
+    Bump (t, n->parent, v.disk - n->disk, v.bytes - n->bytes, v.files - n->files, v.errs - n->errs);
     parent    = n->parent;
     name      = n->name;
     len       = n->len;
@@ -461,7 +474,7 @@ overwrite (Tree * t, u32 i, const Node & v)
 
 // Carries expanded folders over to the new version of a subtree.
 static void
-copy_open (Tree * t, u32 from, u32 to)
+CopyOpen (Tree * t, u32 from, u32 to)
 {
     const Node a = t->nodes[from];
     u32        i, m;
@@ -469,30 +482,30 @@ copy_open (Tree * t, u32 from, u32 to)
     for (i = a.first; i < a.first + a.count; i++) {
         if (!(t->nodes[i].flags & F_OPEN) || !t->nodes[i].count)
             continue;
-        m = find_child (t, to, t->name (i), t->nodes[i].len);
+        m = FindChild (t, to, t->Name (i), t->nodes[i].len);
         if (m == NONE)
             continue;
         t->nodes[m].flags |= F_OPEN;
-        copy_open (t, i, m);
+        CopyOpen (t, i, m);
     }
 }
 
 // The new counterpart of node i, which lies below from; the nearest surviving
 // folder if it is gone.
 static u32
-counterpart (const Tree * t, u32 i, u32 from, u32 to)
+Counterpart (const Tree * t, u32 i, u32 from, u32 to)
 {
     u32 p, m;
 
     if (i == from)
         return to;
-    p = counterpart (t, t->nodes[i].parent, from, to);
-    m = find_child (t, p, t->name (i), t->nodes[i].len);
+    p = Counterpart (t, t->nodes[i].parent, from, to);
+    m = FindChild (t, p, t->Name (i), t->nodes[i].len);
     return m == NONE ? p : m;
 }
 
 Refresh
-tree_refresh (Tree * t, u32 i, RefreshJob * job, u32 ** track, int ntrack)
+TreeRefresh (Tree * t, u32 i, RefreshJob * job, u32 ** track, int ntrack)
 {
     u32 *        tr[9];
     int          tk;
@@ -510,46 +523,46 @@ tree_refresh (Tree * t, u32 i, RefreshJob * job, u32 ** track, int ntrack)
     for (tk = 0; tk < ntrack; tk++)
         tr[tk] = track[tk];
     job->err[0] = 0;
-    if (!stat_node (t, i, &st)) {
+    if (!StatNode (t, i, &st)) {
         if (i && (errno == ENOENT || errno == ENOTDIR)) {
-            tree_remove (t, i, track, ntrack);
+            TreeRemove (t, i, track, ntrack);
             return REFRESH_GONE;
         }
         snprintf (job->err, sizeof job->err, "Cannot read it: %s", strerror (errno));
         return REFRESH_FAILED;
     }
     t->stamp++;
-    job->id = ident_of (&st);
-    n       = i ? node_from_stat (t->name (i), &st, t->dev) : t->nodes[0];
+    job->id = IdentOf (&st);
+    n       = i ? NodeFromStat (t->Name (i), &st, t->dev) : t->nodes[0];
     if (n.kind != K_DIR || (n.flags & F_MOUNT)) {
         for (tk = 0; tk < ntrack; tk++)
-            if (*tr[tk] != NONE && tree_is_inside (t, *tr[tk], i))
+            if (*tr[tk] != NONE && TreeIsInside (t, *tr[tk], i))
                 *tr[tk] = i;
-        mark_below (t, i);
-        overwrite (t, i, n);
-        note_link (t, i, &st);
-        finish (t, tr, ntrack);
+        MarkBelow (t, i);
+        Overwrite (t, i, n);
+        NoteLink (t, i, &st);
+        Finish (t, tr, ntrack);
         return REFRESH_OK;
     }
 
     // Scan the folder on its own, then put the result in place of the old one.
     sub.tree.by_length = t->by_length;
-    tree_path (t, i, &path);
-    started = scan_start (&sub, path.d, -1, job->err, sizeof job->err);
-    path.release ();
+    TreePath (t, i, &path);
+    started = ScanStart (&sub, path.d, -1, job->err, sizeof job->err);
+    path.Release ();
     if (!started)
         return REFRESH_FAILED;
-    while (scan_state (&sub) != SCAN_DONE) {
+    while (GetScanState (&sub) != SCAN_DONE) {
         if (__atomic_load_n (&job->cancel, __ATOMIC_RELAXED))
-            scan_stop (&sub);
+            ScanStop (&sub);
         __atomic_store_n (&job->seen, __atomic_load_n (&sub.files, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
         usleep (1000);
     }
-    scan_wait (&sub);
+    ScanWait (&sub);
     s = &sub.tree;
     if (__atomic_load_n (&job->cancel, __ATOMIC_RELAXED)) {
         r = REFRESH_STOPPED;
-    } else if (s->partial || !tree_has_room (t, s->n, s->names_n)) {
+    } else if (s->partial || !TreeHasRoom (t, s->n, s->names_n)) {
         snprintf (job->err, sizeof job->err, "There is no room left in memory for more entries. Start a new scan.");
         r = REFRESH_FAILED;
     } else if (s->dev != (u64) st.st_dev || s->ino != (u64) st.st_ino) {
@@ -572,15 +585,15 @@ tree_refresh (Tree * t, u32 i, RefreshJob * job, u32 ** track, int ntrack)
             x = s->links[lk];
             x.name += names;
             x.stamp = t->stamp;
-            t->links.push (x);
+            t->links.Push (x);
         }
         v = s->nodes[0];
         v.first += v.count ? base : 0;
         // Compare old and new while both exist: the old one moves to a spare slot.
         old           = t->n++;
         t->nodes[old] = t->nodes[i];
-        overwrite (t, i, v);
-        copy_open (t, old, i);
+        Overwrite (t, i, v);
+        CopyOpen (t, old, i);
         for (tk = 0; tk < ntrack; tk++) {
             was = *tr[tk];
             if (was == NONE || was == i)
@@ -589,21 +602,21 @@ tree_refresh (Tree * t, u32 i, RefreshJob * job, u32 ** track, int ntrack)
             while (up != NONE && up != i)
                 up = t->nodes[up].parent;
             if (up == i)
-                *tr[tk] = counterpart (t, was, i, i);
+                *tr[tk] = Counterpart (t, was, i, i);
         }
-        mark_below (t, old);
-        kill_slot (t, old);
-        if (stat_node (t, i, &again))
-            job->id = ident_of (&again);
-        finish (t, tr, ntrack);
+        MarkBelow (t, old);
+        KillSlot (t, old);
+        if (StatNode (t, i, &again))
+            job->id = IdentOf (&again);
+        Finish (t, tr, ntrack);
     }
-    scan_reset (&sub);
+    ScanReset (&sub);
     return r;
 }
 
 // Walks down to path, adding what is missing; the last part only with make_last.
 static u32
-ensure (Tree * t, const char * path, bool make_last, u32 ** track, int ntrack)
+Ensure (Tree * t, const char * path, bool make_last, u32 ** track, int ntrack)
 {
     size_t      rl = t->root_len == 1 ? 0 : t->root_len;
     const char *p, *nm;
@@ -627,27 +640,27 @@ ensure (Tree * t, const char * path, bool make_last, u32 ** track, int ntrack)
             cur = NONE;
             break;
         }
-        next = find_child (t, cur, p, len);
+        next = FindChild (t, cur, p, len);
         if (next == NONE && (!last || make_last)) {
-            part.clear ();
-            part.append (path, (size_t) (p - path) + len);
-            part.push (0);
+            part.Clear ();
+            part.Append (path, (size_t) (p - path) + len);
+            part.Push (0);
             nm = part.d + (p - path);
-            if (lstat (part.d, &st) == 0 && (u64) st.st_dev == t->dev && len <= 255 && tree_has_room (t, t->nodes[cur].count + 1ull, len + 1)) {
-                next = insert (t, cur, node_from_stat (nm, &st, t->dev), nm, track, ntrack);
-                note_link (t, next, &st);
-                restat (t, cur);
+            if (lstat (part.d, &st) == 0 && (u64) st.st_dev == t->dev && len <= 255 && TreeHasRoom (t, t->nodes[cur].count + 1ull, len + 1)) {
+                next = Insert (t, cur, NodeFromStat (nm, &st, t->dev), nm, track, ntrack);
+                NoteLink (t, next, &st);
+                Restat (t, cur);
             }
         }
         cur = next;
         p += len;
     }
-    part.release ();
+    part.Release ();
     return cur;
 }
 
 void
-tree_move (Tree * t, u32 i, const char * to, u32 ** track, int ntrack)
+TreeMove (Tree * t, u32 i, const char * to, u32 ** track, int ntrack)
 {
     const char * name = strrchr (to, '/') + 1;
     Vec<char>    dir  = {};
@@ -658,8 +671,8 @@ tree_move (Tree * t, u32 i, const char * to, u32 ** track, int ntrack)
     struct stat  st;
     size_t       k;
 
-    dir.append (to, (size_t) (name - to) - 1);
-    dir.push (0);
+    dir.Append (to, (size_t) (name - to) - 1);
+    dir.Push (0);
     t->stamp++;
     from = t->nodes[i].parent;
     dst  = NONE;
@@ -668,38 +681,38 @@ tree_move (Tree * t, u32 i, const char * to, u32 ** track, int ntrack)
     tr[ntrack]     = &i;
     tr[ntrack + 1] = &from;
     tr[ntrack + 2] = &dst;
-    dst            = ensure (t, dir.d, true, tr, ntrack + 2);
-    dir.release ();
-    if (dst != NONE && (t->nodes[dst].kind != K_DIR || !tree_has_room (t, t->nodes[dst].count + 1ull, 256)))
+    dst            = Ensure (t, dir.d, true, tr, ntrack + 2);
+    dir.Release ();
+    if (dst != NONE && (t->nodes[dst].kind != K_DIR || !TreeHasRoom (t, t->nodes[dst].count + 1ull, 256)))
         dst = NONE;
     if (dst == NONE) {
-        mark_below (t, i);
-        detach (t, i, tr, ntrack + 3);
-        restat (t, from);
-        finish (t, tr, ntrack + 3);
+        MarkBelow (t, i);
+        Detach (t, i, tr, ntrack + 3);
+        Restat (t, from);
+        Finish (t, tr, ntrack + 3);
         return;
     }
-    stale = find_child (t, dst, name, strlen (name));        // known here, but since replaced on disk
+    stale = FindChild (t, dst, name, strlen (name));        // known here, but since replaced on disk
     if (stale != NONE && stale != i) {
-        mark_below (t, stale);
-        detach (t, stale, tr, ntrack + 3);
+        MarkBelow (t, stale);
+        Detach (t, stale, tr, ntrack + 3);
     }
     was = t->nodes[i].name;
-    n   = detach (t, i, tr, ntrack + 3);
+    n   = Detach (t, i, tr, ntrack + 3);
     n.flags &= (u8) ~F_OPEN;
     if (n.kind == K_FILE && lstat (to, &st) == 0)
-        n.cat = node_from_stat (name, &st, t->dev).cat;        // goes by the name
-    at = insert (t, dst, n, name, tr, ntrack + 3);
+        n.cat = NodeFromStat (name, &st, t->dev).cat;        // goes by the name
+    at = Insert (t, dst, n, name, tr, ntrack + 3);
     for (k = 0; k < t->links.n; k++)
         if (t->links[k].name == was)
             t->links[k].name = t->nodes[at].name;
-    restat (t, from);
-    restat (t, dst);
-    finish (t, tr, ntrack + 3);
+    Restat (t, from);
+    Restat (t, dst);
+    Finish (t, tr, ntrack + 3);
 }
 
 void
-tree_note (Tree * t, const char * path, u32 ** track, int ntrack)
+TreeNote (Tree * t, const char * path, u32 ** track, int ntrack)
 {
     u32 *       tr[9];
     int         k;
@@ -711,23 +724,23 @@ tree_note (Tree * t, const char * path, u32 ** track, int ntrack)
         tr[k] = track[k];
     t->stamp++;
     there = lstat (path, &st) == 0;
-    i     = ensure (t, path, there, tr, ntrack);
+    i     = Ensure (t, path, there, tr, ntrack);
     if (i == NONE || i == 0)
         return;
     if (!there)
-        return tree_remove (t, i, track, ntrack);
+        return TreeRemove (t, i, track, ntrack);
     dir        = t->nodes[i].parent;
     tr[ntrack] = &dir;
     if (t->nodes[i].kind != K_DIR && !S_ISDIR (st.st_mode)) {
-        overwrite (t, i, node_from_stat (t->name (i), &st, t->dev));
-        note_link (t, i, &st);
+        Overwrite (t, i, NodeFromStat (t->Name (i), &st, t->dev));
+        NoteLink (t, i, &st);
     }
-    restat (t, dir);
-    finish (t, tr, ntrack + 1);
+    Restat (t, dir);
+    Finish (t, tr, ntrack + 1);
 }
 
 void
-tree_refresh_space (Tree * t)
+TreeRefreshSpace (Tree * t)
 {
     struct statvfs v;
     if (statvfs (t->names, &v) != 0)

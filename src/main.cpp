@@ -7,7 +7,7 @@
 #include <unistd.h>
 
 static int
-usage (FILE * f, int code)
+Usage (FILE * f, int code)
 {
     fputs ("usage: cleaner [PATH]                 open the window\n"
            "       cleaner --cli [options] PATH   print a report\n"
@@ -19,7 +19,7 @@ usage (FILE * f, int code)
 }
 
 static int
-cli (int argc, char ** argv)
+RunReport (int argc, char ** argv)
 {
     const char * path   = nullptr;
     u32          rows   = 15;
@@ -40,23 +40,23 @@ cli (int argc, char ** argv)
         else if (!strcmp (argv[i], "--totals"))
             totals = true;
         else if (argv[i][0] == '-' && argv[i][1])
-            return usage (stderr, 2);
+            return Usage (stderr, 2);
         else
             path = argv[i];
     }
     if (!path)
-        return usage (stderr, 2);
-    if (!scan_start (&s, path, -1, err, sizeof err)) {
+        return Usage (stderr, 2);
+    if (!ScanStart (&s, path, -1, err, sizeof err)) {
         fprintf (stderr, "cleaner: %s\n", err);
         return 1;
     }
     tty = isatty (2) && !totals;
-    while (tty && scan_state (&s) != SCAN_DONE) {
+    while (tty && GetScanState (&s) != SCAN_DONE) {
         usleep (100000);
-        fprintf (stderr, "\r%s files, %s\033[K", fmt_count (__atomic_load_n (&s.files, __ATOMIC_RELAXED), b1),
-                 fmt_size (__atomic_load_n (&s.disk, __ATOMIC_RELAXED), b2));
+        fprintf (stderr, "\r%s files, %s\033[K", FmtCount (__atomic_load_n (&s.files, __ATOMIC_RELAXED), b1),
+                 FmtSize (__atomic_load_n (&s.disk, __ATOMIC_RELAXED), b2));
     }
-    scan_wait (&s);
+    ScanWait (&s);
     if (tty)
         fputs ("\r\033[K", stderr);
     t = &s.tree;
@@ -65,23 +65,23 @@ cli (int argc, char ** argv)
         printf ("%llu %llu %u %u %u\n", (unsigned long long) r->disk, (unsigned long long) r->bytes, r->files, s.sum.dirs, r->errs);
         return 0;
     }
-    printf ("%s\n%s in %s files and ", t->names, fmt_size (t->size (0), b1), fmt_count (r->files, b2));
-    printf ("%s folders, scanned in %.2f s\n", fmt_count (s.sum.dirs, b1), (double) (s.ended_ns - s.started_ns) / 1e9);
+    printf ("%s\n%s in %s files and ", t->names, FmtSize (t->Size (0), b1), FmtCount (r->files, b2));
+    printf ("%s folders, scanned in %.2f s\n", FmtCount (s.sum.dirs, b1), (double) (s.ended_ns - s.started_ns) / 1e9);
     if (r->errs)
-        printf ("%s folders could not be read and are missing from these numbers\n", fmt_count (r->errs, b1));
+        printf ("%s folders could not be read and are missing from these numbers\n", FmtCount (r->errs, b1));
     puts ("\nLargest here");
-    for (row = 0; row < min (r->count, rows); row++)
-        printf ("%12s  %s%s\n", fmt_size (t->size (r->first + row), b1), t->name (r->first + row), t->nodes[r->first + row].kind == K_DIR ? "/" : "");
+    for (row = 0; row < Min (r->count, rows); row++)
+        printf ("%12s  %s%s\n", FmtSize (t->Size (r->first + row), b1), t->Name (r->first + row), t->nodes[r->first + row].kind == K_DIR ? "/" : "");
     puts ("\nBy type");
     for (c = 0; c < CAT_COUNT; c++)
-        printf ("%12s  %-10s %s files\n", fmt_size (t->by_length ? s.sum.cat_bytes[c] : s.sum.cat_disk[c], b1), cat_names[c],
-                fmt_count (s.sum.cat_files[c], b2));
-    scan_reset (&s);
+        printf ("%12s  %-10s %s files\n", FmtSize (t->by_length ? s.sum.cat_bytes[c] : s.sum.cat_disk[c], b1), cat_names[c],
+                FmtCount (s.sum.cat_files[c], b2));
+    ScanReset (&s);
     return 0;
 }
 
 static void
-save_ppm (const char * path, const Canvas * c)
+SavePpm (const char * path, const Canvas * c)
 {
     FILE * f = fopen (path, "wb");
     int    i;
@@ -100,16 +100,29 @@ save_ppm (const char * path, const Canvas * c)
 }
 
 static void
-settle (Ui * ui)
+Settle (Ui * ui)
 {
     do {
-        ui_tick (ui);
-        if (ui_busy (ui))
+        UiTick (ui);
+        if (UiBusy (ui))
             usleep (1000);
-    } while (ui_busy (ui));
-    ui_draw (ui);
-    if (ui_dirty (ui))
-        ui_draw (ui);
+    } while (UiBusy (ui));
+    UiDraw (ui);
+    if (UiDirty (ui))
+        UiDraw (ui);
+}
+
+// Moves to where e is, then presses and releases a button there.
+static void
+Press (Ui * ui, Event e, u8 button)
+{
+    e.button = button;
+    e.type   = EV_MOVE;
+    UiEvent (ui, e);
+    e.type = EV_DOWN;
+    UiEvent (ui, e);
+    e.type = EV_UP;
+    UiEvent (ui, e);
 }
 
 struct NamedKey {
@@ -120,7 +133,7 @@ struct NamedKey {
 // Drives the interface without a window, for tests and screenshots:
 //   cleaner --script WxH[@scale] "click 10 20; type abc; key Return; shot out.ppm" [PATH]
 static int
-script (int argc, char ** argv)
+RunScript (int argc, char ** argv)
 {
     Ui *                  ui;
     char *                save, *cmd, *rest;
@@ -132,25 +145,16 @@ script (int argc, char ** argv)
     int                   w = 1280, h = 800;
     float                 scale  = 1;
     static const NamedKey keys[] = {{"Return", KEY_ENTER}, {"Escape", KEY_ESC}, {"BackSpace", KEY_BACKSPACE}, {"Delete", KEY_DELETE}, {"Left", KEY_LEFT}, {"Right", KEY_RIGHT}, {"Up", KEY_UP}, {"Down", KEY_DOWN}, {"Home", KEY_HOME}, {"End", KEY_END}, {"F5", KEY_F5}, {"Next", KEY_PGDN}, {"Prior", KEY_PGUP}};
-    auto                  press  = [&] (u8 b) {
-        e.button = b;
-        e.type   = EV_MOVE;
-        ui_event (ui, e);
-        e.type = EV_DOWN;
-        ui_event (ui, e);
-        e.type = EV_UP;
-        ui_event (ui, e);
-    };
 
     if (argc < 2)
-        return usage (stderr, 2);
+        return Usage (stderr, 2);
     sscanf (argv[0], "%dx%d@%f", &w, &h, &scale);
-    font_init ();
-    ui = ui_new (-1);
-    ui_size (ui, clamp (w, 64, 8192), clamp (h, 64, 8192), clamp (scale, 0.5f, 4.f));
+    FontInit ();
+    ui = UiNew (-1);
+    UiSize (ui, Clamp (w, 64, 8192), Clamp (h, 64, 8192), Clamp (scale, 0.5f, 4.f));
     if (argc > 2)
-        ui_scan (ui, argv[2]);
-    settle (ui);
+        UiScan (ui, argv[2]);
+    Settle (ui);
     cmd = strtok_r (argv[1], ";", &save);
     for (; cmd; cmd = strtok_r (nullptr, ";", &save)) {
         while (*cmd == ' ')
@@ -165,50 +169,50 @@ script (int argc, char ** argv)
         wheel = 0;
         sscanf (rest, "%d %d %f", &e.x, &e.y, &wheel);
         if (!strcmp (word, "click"))
-            press (1);
+            Press (ui, e, 1);
         else if (!strcmp (word, "double"))
-            press (1), press (1);
+            Press (ui, e, 1), Press (ui, e, 1);
         else if (!strcmp (word, "right"))
-            press (3);
+            Press (ui, e, 3);
         else if (!strcmp (word, "move"))
-            e.type = EV_MOVE, ui_event (ui, e);
+            e.type = EV_MOVE, UiEvent (ui, e);
         else if (!strcmp (word, "down"))
-            e.type = EV_DOWN, e.button = 1, ui_event (ui, e);
+            e.type = EV_DOWN, e.button = 1, UiEvent (ui, e);
         else if (!strcmp (word, "up"))
-            e.type = EV_UP, e.button = 1, ui_event (ui, e);
+            e.type = EV_UP, e.button = 1, UiEvent (ui, e);
         else if (!strcmp (word, "wheel"))
-            e.type = EV_WHEEL, e.wheel = wheel, ui_event (ui, e);
+            e.type = EV_WHEEL, e.wheel = wheel, UiEvent (ui, e);
         else if (!strcmp (word, "type")) {
             for (i = 0, len = strlen (rest); i < len;) {
                 k      = {};
                 k.type = EV_KEY;
-                k.key = k.text = utf8_next (rest, len, &i);
-                ui_event (ui, k);
+                k.key = k.text = Utf8Next (rest, len, &i);
+                UiEvent (ui, k);
             }
         } else if (!strcmp (word, "key")) {
             k      = {};
             k.type = EV_KEY;
             if (!strncmp (rest, "ctrl+", 5))
                 k.mods = MOD_CTRL, k.key = (u8) rest[5];
-            for (n = keys; n < array_end (keys); n++)
+            for (n = keys; n < ArrayEnd (keys); n++)
                 if (!strncmp (rest, n->name, strlen (n->name)))
                     k.key = n->key;
-            ui_event (ui, k);
+            UiEvent (ui, k);
         } else if (!strcmp (word, "shot")) {
-            settle (ui);
-            save_ppm (rest, ui_draw (ui));
+            Settle (ui);
+            SavePpm (rest, UiDraw (ui));
         } else {
             fprintf (stderr, "cleaner: unknown script command: %s\n", word);
             return 2;
         }
-        settle (ui);
+        Settle (ui);
     }
-    ui_free (ui);
+    UiFree (ui);
     return 0;
 }
 
 static int
-window (const char * path)
+RunWindow (const char * path)
 {
     const char *  want;
     int           efd, a, b;
@@ -223,47 +227,47 @@ window (const char * path)
     signal (SIGCHLD, SIG_IGN);        // programs we open need no reaping
     want = getenv ("CLEANER_BACKEND");
     if (!want || strcmp (want, "x11") != 0)
-        win = wayland_open ("Cleaner", 1280, 800);
+        win = WaylandOpen ("Cleaner", 1280, 800);
     if (!win && (!want || strcmp (want, "wayland") != 0))
-        win = x11_open ("Cleaner", 1280, 800);
+        win = X11Open ("Cleaner", 1280, 800);
     if (!win) {
         fputs ("cleaner: cannot reach a Wayland or X11 desktop. For a text report use: cleaner --cli PATH\n", stderr);
         return 1;
     }
-    font_init ();
+    FontInit ();
     efd = eventfd (0, EFD_CLOEXEC | EFD_NONBLOCK);
-    ui  = ui_new (efd);
-    ui_attach (ui, win);
-    ui_size (ui, win->w, win->h, win->scale);
+    ui  = UiNew (efd);
+    UiAttach (ui, win);
+    UiSize (ui, win->w, win->h, win->scale);
     if (path)
-        ui_scan (ui, path);
+        UiScan (ui, path);
     while (!win->closed) {
-        if (ui_dirty (ui) && win->ready (win)) {
-            win->present (win, ui_draw (ui));
+        if (UiDirty (ui) && win->Ready (win)) {
+            win->Present (win, UiDraw (ui));
             if (win->closed)
                 break;
         }
-        a    = win->timeout (win);
-        b    = ui_timeout (ui);
+        a    = win->Timeout (win);
+        b    = UiTimeout (ui);
         p[0] = {win->fd, POLLIN, 0};
         p[1] = {efd, POLLIN, 0};
         if (poll (p, 2, a < 0 ? b : b < 0 ? a :
-                                            min (a, b)) < 0 &&
+                                            Min (a, b)) < 0 &&
             errno != EINTR)
             break;
         if ((p[1].revents & POLLIN) && read (efd, &drop, 8) < 0) {
         }
-        win->dispatch (win);
+        win->Dispatch (win);
         for (i = 0; i < win->events.n; i++) {
             e = win->events[i];
             if (e.type == EV_RESIZE)
-                ui_size (ui, win->w, win->h, win->scale);
-            ui_event (ui, e);
+                UiSize (ui, win->w, win->h, win->scale);
+            UiEvent (ui, e);
         }
-        win->events.clear ();
-        ui_tick (ui);
+        win->events.Clear ();
+        UiTick (ui);
     }
-    ui_free (ui);
+    UiFree (ui);
     return 0;
 }
 
@@ -271,12 +275,12 @@ int
 main (int argc, char ** argv)
 {
     if (argc > 1 && !strcmp (argv[1], "--cli"))
-        return cli (argc - 2, argv + 2);
+        return RunReport (argc - 2, argv + 2);
     if (argc > 1 && !strcmp (argv[1], "--script"))
-        return script (argc - 2, argv + 2);
+        return RunScript (argc - 2, argv + 2);
     if (argc > 1 && (!strcmp (argv[1], "--help") || !strcmp (argv[1], "-h")))
-        return usage (stdout, 0);
+        return Usage (stdout, 0);
     if (argc > 2 || (argc > 1 && argv[1][0] == '-'))
-        return usage (stderr, 2);
-    return window (argc > 1 ? argv[1] : nullptr);
+        return Usage (stderr, 2);
+    return RunWindow (argc > 1 ? argv[1] : nullptr);
 }

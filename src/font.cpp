@@ -31,30 +31,30 @@ static u32     cache_n, cache_cap;
 // ---------------------------------------------------------------- reading
 
 static u32
-r8 (const Font * f, u64 o)
+Read8 (const Font * f, u64 o)
 {
     return o < f->n ? f->d[o] : 0;
 }
 static u32
-r16 (const Font * f, u64 o)
+Read16 (const Font * f, u64 o)
 {
     return o + 2 <= f->n ? (u32) f->d[o] << 8 | f->d[o + 1] : 0;
 }
 static i32
-s16 (const Font * f, u64 o)
+ReadS16 (const Font * f, u64 o)
 {
-    return (i16) r16 (f, o);
+    return (i16) Read16 (f, o);
 }
 static u32
-r32 (const Font * f, u64 o)
+Read32 (const Font * f, u64 o)
 {
-    return r16 (f, o) << 16 | r16 (f, o + 2);
+    return Read16 (f, o) << 16 | Read16 (f, o + 2);
 }
 
 static bool
-find_table (const Font * f, const char * tag, u32 * off, u32 * len)
+FindTable (const Font * f, const char * tag, u32 * off, u32 * len)
 {
-    u32 count = r16 (f, 4);
+    u32 count = Read16 (f, 4);
     u32 i;
     u64 e;
 
@@ -62,15 +62,15 @@ find_table (const Font * f, const char * tag, u32 * off, u32 * len)
         e = 12 + (u64) i * 16;
         if (e + 16 > f->n || memcmp (f->d + e, tag, 4) != 0)
             continue;
-        *off = r32 (f, e + 8);
-        *len = r32 (f, e + 12);
+        *off = Read32 (f, e + 8);
+        *len = Read32 (f, e + 12);
         return *off < f->n && *len <= f->n - *off;
     }
     return false;
 }
 
 static bool
-font_parse (Font * f, const u8 * d, size_t n)
+FontParse (Font * f, const u8 * d, size_t n)
 {
     u32 ver, head, hhea, maxp, cm, len, subs, i, plat, off;
     u64 at;
@@ -79,32 +79,32 @@ font_parse (Font * f, const u8 * d, size_t n)
     *f   = Font{};
     f->d = d;
     f->n = n;
-    ver  = r32 (f, 0);
+    ver  = Read32 (f, 0);
     if (ver != 0x00010000 && ver != 0x74727565)
         return false;
-    if (!find_table (f, "head", &head, &len) || !find_table (f, "hhea", &hhea, &len) || !find_table (f, "maxp", &maxp, &len) ||
-        !find_table (f, "cmap", &cm, &len) || !find_table (f, "glyf", &f->glyf, &f->glyf_n) ||
-        !find_table (f, "loca", &f->loca, &f->loca_n) || !find_table (f, "hmtx", &f->hmtx, &f->hmtx_n))
+    if (!FindTable (f, "head", &head, &len) || !FindTable (f, "hhea", &hhea, &len) || !FindTable (f, "maxp", &maxp, &len) ||
+        !FindTable (f, "cmap", &cm, &len) || !FindTable (f, "glyf", &f->glyf, &f->glyf_n) ||
+        !FindTable (f, "loca", &f->loca, &f->loca_n) || !FindTable (f, "hmtx", &f->hmtx, &f->hmtx_n))
         return false;
-    f->upem      = (int) r16 (f, head + 18);
-    f->long_loca = r16 (f, head + 50) != 0;
-    f->ascent    = s16 (f, hhea + 4);
-    f->descent   = -s16 (f, hhea + 6);
-    f->hmetrics  = r16 (f, hhea + 34);
-    f->glyphs    = r16 (f, maxp + 4);
+    f->upem      = (int) Read16 (f, head + 18);
+    f->long_loca = Read16 (f, head + 50) != 0;
+    f->ascent    = ReadS16 (f, hhea + 4);
+    f->descent   = -ReadS16 (f, hhea + 6);
+    f->hmetrics  = Read16 (f, hhea + 34);
+    f->glyphs    = Read16 (f, maxp + 4);
     if (f->upem < 16 || f->upem > 16384 || !f->hmetrics || f->ascent <= 0 || f->ascent > 4 * f->upem || f->descent < 0 ||
         f->descent > 4 * f->upem)
         return false;
-    subs = r16 (f, cm + 2);
+    subs = Read16 (f, cm + 2);
     for (i = 0; i < subs; i++) {
-        plat = r16 (f, cm + 4 + (u64) i * 8);
-        off  = r32 (f, cm + 8 + (u64) i * 8);
+        plat = Read16 (f, cm + 4 + (u64) i * 8);
+        off  = Read32 (f, cm + 8 + (u64) i * 8);
         if (plat != 0 && plat != 3)
             continue;
         at = (u64) cm + off;
         if (at + 8 > f->n)
             continue;
-        fmt = (int) r16 (f, at);
+        fmt = (int) Read16 (f, at);
         if ((fmt == 4 && !f->cmap_fmt) || fmt == 12) {
             f->cmap     = (u32) at;
             f->cmap_fmt = fmt;
@@ -114,7 +114,7 @@ font_parse (Font * f, const u8 * d, size_t n)
 }
 
 static u32
-glyph_index (const Font * f, u32 cp)
+GlyphIndex (const Font * f, u32 cp)
 {
     u64 c = f->cmap;
     u32 lo, hi, m, segx2, start, delta, ro, gid;
@@ -122,27 +122,27 @@ glyph_index (const Font * f, u32 cp)
 
     if (f->cmap_fmt == 12) {
         lo = 0;
-        hi = r32 (f, c + 12);
+        hi = Read32 (f, c + 12);
         while (lo < hi) {
             m = lo + (hi - lo) / 2;
             g = c + 16 + (u64) m * 12;
-            if (cp > r32 (f, g + 4))
+            if (cp > Read32 (f, g + 4))
                 lo = m + 1;
-            else if (cp < r32 (f, g))
+            else if (cp < Read32 (f, g))
                 hi = m;
             else
-                return r32 (f, g + 8) + (cp - r32 (f, g));
+                return Read32 (f, g + 8) + (cp - Read32 (f, g));
         }
         return 0;
     }
     if (cp > 0xffff)
         return 0;
-    segx2 = r16 (f, c + 6) & ~1u;
+    segx2 = Read16 (f, c + 6) & ~1u;
     lo    = 0;
     hi    = segx2 / 2;
     while (lo < hi) {
         m = (lo + hi) / 2;
-        if (cp > r16 (f, c + 14 + (u64) m * 2))
+        if (cp > Read16 (f, c + 14 + (u64) m * 2))
             lo = m + 1;
         else
             hi = m;
@@ -150,15 +150,15 @@ glyph_index (const Font * f, u32 cp)
     if (lo >= segx2 / 2)
         return 0;
     sc    = c + 16 + segx2 + (u64) lo * 2;
-    start = r16 (f, sc);
-    delta = r16 (f, sc + segx2);
+    start = Read16 (f, sc);
+    delta = Read16 (f, sc + segx2);
     ro_at = sc + 2ull * segx2;
-    ro    = r16 (f, ro_at);
+    ro    = Read16 (f, ro_at);
     if (cp < start)
         return 0;
     if (!ro)
         return (cp + delta) & 0xffff;
-    gid = r16 (f, ro_at + ro + 2ull * (cp - start));
+    gid = Read16 (f, ro_at + ro + 2ull * (cp - start));
     return gid ? (gid + delta) & 0xffff : 0;
 }
 
@@ -173,13 +173,13 @@ struct Outline {
 };
 
 static void
-add_line (Outline * o, float x0, float y0, float x1, float y1)
+AddLine (Outline * o, float x0, float y0, float x1, float y1)
 {
     if (o->segs.n < 100000)
-        o->segs.push ({x0, y0, x1, y1});
+        o->segs.Push ({x0, y0, x1, y1});
 }
 static void
-add_quad (Outline * o, float x0, float y0, float cx, float cy, float x1, float y1)
+AddQuad (Outline * o, float x0, float y0, float cx, float cy, float x1, float y1)
 {
     const int steps = 6;
     float     px = x0, py = y0;
@@ -191,7 +191,7 @@ add_quad (Outline * o, float x0, float y0, float cx, float cy, float x1, float y
         u = 1 - t;
         x = u * u * x0 + 2 * u * t * cx + t * t * x1;
         y = u * u * y0 + 2 * u * t * cy + t * t * y1;
-        add_line (o, px, py, x, y);
+        AddLine (o, px, py, x, y);
         px = x, py = y;
     }
 }
@@ -203,7 +203,7 @@ struct Pt {
 
 // m maps font units to pixels: x' = m0 x + m2 y + m4, y' = m1 x + m3 y + m5.
 static void
-load_outline (const Font * f, u32 g, const float m[6], Outline * o, int depth)
+LoadOutline (const Font * f, u32 g, const float m[6], Outline * o, int depth)
 {
     u64        a, b, p, end, ends;
     int        contours, ki, ci;
@@ -221,39 +221,39 @@ load_outline (const Font * f, u32 g, const float m[6], Outline * o, int depth)
     if (g >= f->glyphs || depth > 5 || o->parts++ > 64)
         return;
     if (f->long_loca)
-        a = r32 (f, f->loca + (u64) g * 4), b = r32 (f, f->loca + (u64) g * 4 + 4);
+        a = Read32 (f, f->loca + (u64) g * 4), b = Read32 (f, f->loca + (u64) g * 4 + 4);
     else
-        a = r16 (f, f->loca + (u64) g * 2) * 2ull, b = r16 (f, f->loca + (u64) g * 2 + 2) * 2ull;
+        a = Read16 (f, f->loca + (u64) g * 2) * 2ull, b = Read16 (f, f->loca + (u64) g * 2 + 2) * 2ull;
     if (b <= a || b > f->glyf_n || b - a < 10)
         return;
     p        = f->glyf + a;
     end      = f->glyf + b;
-    contours = s16 (f, p);
+    contours = ReadS16 (f, p);
     p += 10;
     if (contours < 0) {
         for (;;) {
             if (p + 4 > end)
                 return;
-            part = r16 (f, p);
-            sub  = r16 (f, p + 2);
+            part = Read16 (f, p);
+            sub  = Read16 (f, p + 2);
             p += 4;
             e    = 0;
             h    = 0;
             k[0] = k[3] = 1;
             k[1] = k[2] = 0;
             if (part & 1)
-                e = (float) s16 (f, p), h = (float) s16 (f, p + 2), p += 4;
+                e = (float) ReadS16 (f, p), h = (float) ReadS16 (f, p + 2), p += 4;
             else
-                e = (float) (signed char) r8 (f, p), h = (float) (signed char) r8 (f, p + 1), p += 2;
+                e = (float) (signed char) Read8 (f, p), h = (float) (signed char) Read8 (f, p + 1), p += 2;
             if (!(part & 2))
                 e = h = 0;        // point-matching: rare, not supported
             if (part & 8)
-                k[0] = k[3] = (float) s16 (f, p) / 16384, p += 2;
+                k[0] = k[3] = (float) ReadS16 (f, p) / 16384, p += 2;
             else if (part & 0x40)
-                k[0] = (float) s16 (f, p) / 16384, k[3] = (float) s16 (f, p + 2) / 16384, p += 4;
+                k[0] = (float) ReadS16 (f, p) / 16384, k[3] = (float) ReadS16 (f, p + 2) / 16384, p += 4;
             else if (part & 0x80) {
                 for (ki = 0; ki < 4; ki++)
-                    k[ki] = (float) s16 (f, p + (u64) ki * 2) / 16384;
+                    k[ki] = (float) ReadS16 (f, p + (u64) ki * 2) / 16384;
                 p += 8;
             }
             c[0] = m[0] * k[0] + m[2] * k[1];
@@ -262,7 +262,7 @@ load_outline (const Font * f, u32 g, const float m[6], Outline * o, int depth)
             c[3] = m[1] * k[2] + m[3] * k[3];
             c[4] = m[0] * e + m[2] * h + m[4];
             c[5] = m[1] * e + m[3] * h + m[5];
-            load_outline (f, sub, c, o, depth + 1);
+            LoadOutline (f, sub, c, o, depth + 1);
             if (!(part & 0x20))
                 return;
         }
@@ -270,42 +270,42 @@ load_outline (const Font * f, u32 g, const float m[6], Outline * o, int depth)
     if (!contours)
         return;
     ends = p;
-    npts = r16 (f, ends + (u64) (contours - 1) * 2) + 1;
+    npts = Read16 (f, ends + (u64) (contours - 1) * 2) + 1;
     p += (u64) contours * 2;
-    p += 2 + r16 (f, p);
+    p += 2 + Read16 (f, p);
     if (p >= end || npts > 20000)
         return;
     pt = (Pt *) calloc (npts, sizeof (Pt));
     fl = (u8 *) calloc (npts, 1);
     if (!pt || !fl)
-        die ("out of memory");
+        Die ("out of memory");
     for (i = 0; i < npts && p < end;) {
-        bits = (u8) r8 (f, p++);
-        rep  = bits & 8 ? r8 (f, p++) + 1 : 1;
+        bits = (u8) Read8 (f, p++);
+        rep  = bits & 8 ? Read8 (f, p++) + 1 : 1;
         while (rep-- && i < npts)
             fl[i++] = bits;
     }
     for (i = 0; i < npts; i++) {
         if (fl[i] & 2)
-            v += fl[i] & 16 ? (int) r8 (f, p) : -(int) r8 (f, p), p++;
+            v += fl[i] & 16 ? (int) Read8 (f, p) : -(int) Read8 (f, p), p++;
         else if (!(fl[i] & 16))
-            v += s16 (f, p), p += 2;
+            v += ReadS16 (f, p), p += 2;
         pt[i].x  = (float) v;
         pt[i].on = fl[i] & 1;
     }
     v = 0;
     for (i = 0; i < npts; i++) {
         if (fl[i] & 4)
-            v += fl[i] & 32 ? (int) r8 (f, p) : -(int) r8 (f, p), p++;
+            v += fl[i] & 32 ? (int) Read8 (f, p) : -(int) Read8 (f, p), p++;
         else if (!(fl[i] & 32))
-            v += s16 (f, p), p += 2;
+            v += ReadS16 (f, p), p += 2;
         x       = pt[i].x;
         y       = (float) v;
         pt[i].x = m[0] * x + m[2] * y + m[4];
         pt[i].y = m[1] * x + m[3] * y + m[5];
     }
     for (ci = 0; ci < contours; ci++) {
-        last = r16 (f, ends + (u64) ci * 2);
+        last = Read16 (f, ends + (u64) ci * 2);
         if (last >= npts || last < start)
             break;
         cn = last - start + 1;
@@ -320,15 +320,15 @@ load_outline (const Font * f, u32 g, const float m[6], Outline * o, int depth)
             n = q[i];
             if (n.on) {
                 if (have)
-                    add_quad (o, cur.x, cur.y, ctl.x, ctl.y, n.x, n.y);
+                    AddQuad (o, cur.x, cur.y, ctl.x, ctl.y, n.x, n.y);
                 else
-                    add_line (o, cur.x, cur.y, n.x, n.y);
+                    AddLine (o, cur.x, cur.y, n.x, n.y);
                 cur  = n;
                 have = false;
             } else {
                 if (have) {
                     mid = {(ctl.x + n.x) / 2, (ctl.y + n.y) / 2, true};
-                    add_quad (o, cur.x, cur.y, ctl.x, ctl.y, mid.x, mid.y);
+                    AddQuad (o, cur.x, cur.y, ctl.x, ctl.y, mid.x, mid.y);
                     cur = mid;
                 }
                 ctl  = n;
@@ -336,9 +336,9 @@ load_outline (const Font * f, u32 g, const float m[6], Outline * o, int depth)
             }
         }
         if (have)
-            add_quad (o, cur.x, cur.y, ctl.x, ctl.y, first.x, first.y);
+            AddQuad (o, cur.x, cur.y, ctl.x, ctl.y, first.x, first.y);
         else
-            add_line (o, cur.x, cur.y, first.x, first.y);
+            AddLine (o, cur.x, cur.y, first.x, first.y);
         start = last + 1;
     }
     free (pt);
@@ -350,7 +350,7 @@ load_outline (const Font * f, u32 g, const float m[6], Outline * o, int depth)
 // Adds one edge to a signed-area accumulation buffer; a running sum along each
 // row then gives exact coverage.
 static void
-edge (float * acc, int w, int h, Seg s)
+Edge (float * acc, int w, int h, Seg s)
 {
     float   slope, x, dy, nx, d, a, b, mid, inv, af, bf, a0, am, a1;
     int     y, ai, bi, k;
@@ -360,21 +360,21 @@ edge (float * acc, int w, int h, Seg s)
     if (s.y0 == s.y1)
         return;
     if (s.y0 > s.y1) {
-        swap (s.x0, s.x1);
-        swap (s.y0, s.y1);
+        Swap (s.x0, s.x1);
+        Swap (s.y0, s.y1);
         dir = -1;
     }
     slope = (s.x1 - s.x0) / (s.y1 - s.y0);
     x     = s.x0;
-    for (y = max (0, (int) s.y0); y < h && (float) y < s.y1; y++) {
+    for (y = Max (0, (int) s.y0); y < h && (float) y < s.y1; y++) {
         row = acc + (size_t) y * (size_t) w;
-        dy  = min ((float) (y + 1), s.y1) - max ((float) y, s.y0);
+        dy  = Min ((float) (y + 1), s.y1) - Max ((float) y, s.y0);
         if (dy <= 0)
             continue;
         nx = x + slope * dy;
         d  = dy * dir;
-        a  = clamp (min (x, nx), 0.f, (float) (w - 2));
-        b  = clamp (max (x, nx), 0.f, (float) (w - 2));
+        a  = Clamp (Min (x, nx), 0.f, (float) (w - 2));
+        b  = Clamp (Max (x, nx), 0.f, (float) (w - 2));
         ai = (int) a;
         bi = (int) ceilf (b);
         if (bi <= ai + 1) {
@@ -404,7 +404,7 @@ edge (float * acc, int w, int h, Seg s)
 }
 
 static void
-rasterise (Glyph * g, Outline * o)
+Rasterise (Glyph * g, Outline * o)
 {
     size_t  i, n, k;
     Seg     s;
@@ -417,8 +417,8 @@ rasterise (Glyph * g, Outline * o)
         return;
     for (i = 0; i < o->segs.n; i++) {
         s  = o->segs[i];
-        x0 = min (x0, min (s.x0, s.x1)), x1 = max (x1, max (s.x0, s.x1));
-        y0 = min (y0, min (s.y0, s.y1)), y1 = max (y1, max (s.y0, s.y1));
+        x0 = Min (x0, Min (s.x0, s.x1)), x1 = Max (x1, Max (s.x0, s.x1));
+        y0 = Min (y0, Min (s.y0, s.y1)), y1 = Max (y1, Max (s.y0, s.y1));
     }
     if (!(x0 > -2000 && y0 > -2000 && x1 < 2000 && y1 < 2000))
         return;        // also rejects NaN
@@ -430,18 +430,18 @@ rasterise (Glyph * g, Outline * o)
     acc    = (float *) calloc (n, sizeof (float));
     g->cov = (u8 *) malloc (n);
     if (!acc || !g->cov)
-        die ("out of memory");
+        Die ("out of memory");
     for (i = 0; i < o->segs.n; i++) {
         s = o->segs[i];
         s.x0 -= (float) g->x, s.x1 -= (float) g->x, s.y0 -= (float) g->y, s.y1 -= (float) g->y;
-        edge (acc, g->w, g->h, s);
+        Edge (acc, g->w, g->h, s);
     }
     for (y = 0; y < g->h; y++) {
         sum = 0;
         for (x = 0; x < g->w; x++) {
             k = (size_t) y * (size_t) g->w + (size_t) x;
             sum += acc[k];
-            g->cov[k] = (u8) (min (fabsf (sum), 1.f) * 255 + 0.5f);
+            g->cov[k] = (u8) (Min (fabsf (sum), 1.f) * 255 + 0.5f);
         }
     }
     free (acc);
@@ -547,9 +547,9 @@ static const u8 builtin[95][5] = {
 };
 
 static void
-builtin_glyph (Glyph * g, u32 cp, int size)
+BuiltinGlyph (Glyph * g, u32 cp, int size)
 {
-    int             k = max (1, (size + 4) / 10);
+    int             k = Max (1, (size + 4) / 10);
     int             y, x;
     const u8 *      col;
     static const u8 box[5] = {0x7F, 0x41, 0x41, 0x41, 0x7F};
@@ -559,7 +559,7 @@ builtin_glyph (Glyph * g, u32 cp, int size)
         g->w = 5 * k, g->h = k, g->y = -k;
         g->cov = (u8 *) calloc ((size_t) (g->w * g->h), 1);
         if (!g->cov)
-            die ("out of memory");
+            Die ("out of memory");
         for (y = 0; y < k; y++)
             for (x = 0; x < g->w; x++)
                 g->cov[y * g->w + x] = (x / k) % 2 ? 0 : 255;
@@ -570,14 +570,14 @@ builtin_glyph (Glyph * g, u32 cp, int size)
     g->w = 5 * k, g->h = 8 * k, g->x = 0, g->y = -7 * k;
     g->cov = (u8 *) malloc ((size_t) (g->w * g->h));
     if (!g->cov)
-        die ("out of memory");
+        Die ("out of memory");
     for (y = 0; y < g->h; y++)
         for (x = 0; x < g->w; x++)
             g->cov[y * g->w + x] = col[x / k] >> (y / k) & 1 ? 255 : 0;
 }
 
 static const Glyph *
-get_glyph (u32 cp, int size, int sub)
+GetGlyph (u32 cp, int size, int sub)
 {
     u64          key = (u64) cp << 16 | (u64) (size & 0xfff) << 4 | (u64) sub << 1 | 1;
     u32          i, cap, h;
@@ -600,7 +600,7 @@ get_glyph (u32 cp, int size, int sub)
         cap = cache_cap ? cache_cap * 2 : 1024;
         t   = (Glyph *) calloc (cap, sizeof (Glyph));
         if (!t)
-            die ("out of memory");
+            Die ("out of memory");
         for (i = 0; i < cache_cap; i++) {
             if (!cache[i].key)
                 continue;
@@ -621,32 +621,32 @@ get_glyph (u32 cp, int size, int sub)
     g->key = key;
     cache_n++;
     if (!nfonts) {
-        builtin_glyph (g, cp, size);
+        BuiltinGlyph (g, cp, size);
         return g;
     }
     f = &fonts[0];
     for (fi = 0; fi < nfonts; fi++) {
-        gi = glyph_index (&fonts[fi], cp);
+        gi = GlyphIndex (&fonts[fi], cp);
         if (gi) {
             f = &fonts[fi];
             break;
         }
     }
     k      = (float) size / (float) f->upem;
-    g->adv = (float) r16 (f, f->hmtx + (u64) min (gi, f->hmetrics - 1) * 4) * k;
+    g->adv = (float) Read16 (f, f->hmtx + (u64) Min (gi, f->hmetrics - 1) * 4) * k;
     m[0]   = k;
     m[3]   = -k;
     m[4]   = (float) sub / 4;
-    load_outline (f, gi, m, &o, 0);
-    rasterise (g, &o);
-    o.segs.release ();
+    LoadOutline (f, gi, m, &o, 0);
+    Rasterise (g, &o);
+    o.segs.Release ();
     return g;
 }
 
 // ---------------------------------------------------------------- public
 
 static bool
-add_font (const char * path)
+AddFont (const char * path)
 {
     int         fd;
     struct stat st;
@@ -662,7 +662,7 @@ add_font (const char * path)
     close (fd);
     if (m == MAP_FAILED)
         return false;
-    if (font_parse (&fonts[nfonts], (const u8 *) m, (size_t) st.st_size)) {
+    if (FontParse (&fonts[nfonts], (const u8 *) m, (size_t) st.st_size)) {
         nfonts++;
         return true;
     }
@@ -671,7 +671,7 @@ add_font (const char * path)
 }
 
 static void
-drop_cache ()
+DropCache ()
 {
     u32 i;
 
@@ -683,7 +683,7 @@ drop_cache ()
 }
 
 void
-font_init ()
+FontInit ()
 {
     const char *env, *const *p;
     static const char * const main_fonts[] = {
@@ -707,38 +707,38 @@ font_init ()
         "/usr/share/fonts/noto/NotoSansArabic-Regular.ttf",
     };
 
-    drop_cache ();
+    DropCache ();
     env = getenv ("CLEANER_FONT");
     if (env && !strcmp (env, "builtin"))
         return;
-    if (!(env && *env && add_font (env)))
-        for (p = main_fonts; p < array_end (main_fonts); p++)
-            if (add_font (*p))
+    if (!(env && *env && AddFont (env)))
+        for (p = main_fonts; p < ArrayEnd (main_fonts); p++)
+            if (AddFont (*p))
                 break;
     if (nfonts)
-        for (p = extra; p < array_end (extra); p++)
-            add_font (*p);
+        for (p = extra; p < ArrayEnd (extra); p++)
+            AddFont (*p);
 }
 
 bool
-font_use_memory (const u8 * data, size_t n)
+FontUseMemory (const u8 * data, size_t n)
 {
-    drop_cache ();
+    DropCache ();
     nfonts = 0;
-    if (!font_parse (&fonts[0], data, n))
+    if (!FontParse (&fonts[0], data, n))
         return false;
     nfonts = 1;
     return true;
 }
 
 TextMetrics
-text_metrics (int size)
+GetTextMetrics (int size)
 {
     int   cell;
     float k;
 
     if (!nfonts) {
-        cell = max (1, (size + 4) / 10);
+        cell = Max (1, (size + 4) / 10);
         return {7 * cell, cell};
     }
     k = (float) size / (float) fonts[0].upem;
@@ -746,7 +746,7 @@ text_metrics (int size)
 }
 
 u32
-utf8_next (const char * s, size_t n, size_t * i)
+Utf8Next (const char * s, size_t n, size_t * i)
 {
     u8     a = (u8) s[(*i)++];
     int    more, k;
@@ -777,18 +777,18 @@ utf8_next (const char * s, size_t n, size_t * i)
 }
 
 int
-text_width (const char * s, size_t n, int size)
+TextWidth (const char * s, size_t n, int size)
 {
     float  x = 0;
     size_t i;
 
     for (i = 0; i < n;)
-        x += get_glyph (utf8_next (s, n, &i), size, 0)->adv;
+        x += GetGlyph (Utf8Next (s, n, &i), size, 0)->adv;
     return (int) ceilf (x);
 }
 
 int
-text_at (Canvas * c, int x0, int y0, const char * s, size_t n, int size, u32 rgb)
+TextAt (Canvas * c, int x0, int y0, const char * s, size_t n, int size, u32 rgb)
 {
     float         pen = (float) x0;
     size_t        i;
@@ -801,19 +801,19 @@ text_at (Canvas * c, int x0, int y0, const char * s, size_t n, int size, u32 rgb
     u32 *         p;
 
     for (i = 0; i < n;) {
-        cp  = utf8_next (s, n, &i);
+        cp  = Utf8Next (s, n, &i);
         fl  = floorf (pen);
         sub = nfonts ? (int) ((pen - fl) * 4) & 3 : 0;
-        g   = get_glyph (cp, size, sub);
+        g   = GetGlyph (cp, size, sub);
         if (g->cov) {
             full = {(int) fl + g->x, y0 + g->y, g->w, g->h};
-            r    = intersect (full, c->clip);
+            r    = Intersect (full, c->clip);
             for (y = r.y; y < r.y + r.h; y++) {
                 cv = g->cov + (size_t) (y - full.y) * (size_t) g->w + (r.x - full.x);
                 p  = c->px + (size_t) y * (size_t) c->w + r.x;
                 for (x = 0; x < r.w; x++)
                     if (cv[x])
-                        p[x] = mix (p[x], rgb, cv[x]);
+                        p[x] = Mix (p[x], rgb, cv[x]);
             }
         }
         pen += g->adv;
@@ -822,7 +822,7 @@ text_at (Canvas * c, int x0, int y0, const char * s, size_t n, int size, u32 rgb
 }
 
 int
-text_in (Canvas * c, Rect r, const char * s, int size, u32 rgb, Align al, bool keep_end)
+TextIn (Canvas * c, Rect r, const char * s, int size, u32 rgb, Align al, bool keep_end)
 {
     size_t            n, skip;
     TextMetrics       m;
@@ -836,42 +836,42 @@ text_in (Canvas * c, Rect r, const char * s, int size, u32 rgb, Align al, bool k
     if (r.w <= 0 || r.h <= 0)
         return 0;
     n       = strlen (s);
-    m       = text_metrics (size);
+    m       = GetTextMetrics (size);
     base    = r.y + (r.h + m.ascent - m.descent) / 2;
-    w       = text_width (s, n, size);
+    w       = TextWidth (s, n, size);
     old     = c->clip;
-    c->clip = intersect (old, r);
+    c->clip = Intersect (old, r);
     if (w <= r.w) {
         x = al == LEFT ? r.x : al == RIGHT ? r.x + r.w - w :
                                              r.x + (r.w - w) / 2;
-        text_at (c, x, base, s, n, size, rgb);
+        TextAt (c, x, base, s, n, size, rgb);
         c->clip = old;
         return w;
     }
-    dw   = text_width (dots, 3, size);
+    dw   = TextWidth (dots, 3, size);
     used = 0;
     if (dw <= r.w) {
         if (keep_end) {
-            while (from < n && text_width (s + from, n - from, size) + dw > r.w) {
+            while (from < n && TextWidth (s + from, n - from, size) + dw > r.w) {
                 // Long paths: jump, then refine one character at a time.
                 skip = (n - from) / 8;
-                while (skip > 1 && text_width (s + from + skip, n - from - skip, size) + dw <= r.w)
+                while (skip > 1 && TextWidth (s + from + skip, n - from - skip, size) + dw <= r.w)
                     skip /= 2;
-                from += max (skip, (size_t) 1);
+                from += Max (skip, (size_t) 1);
                 while (from < n && ((u8) s[from] & 0xc0) == 0x80)
                     from++;
             }
-            used = text_at (c, r.x, base, dots, 3, size, rgb);
-            used += text_at (c, r.x + used, base, s + from, n - from, size, rgb);
+            used = TextAt (c, r.x, base, dots, 3, size, rgb);
+            used += TextAt (c, r.x + used, base, s + from, n - from, size, rgb);
         } else {
             while (i < n) {
-                pen += get_glyph (utf8_next (s, n, &i), size, 0)->adv;
+                pen += GetGlyph (Utf8Next (s, n, &i), size, 0)->adv;
                 if (pen + (float) dw > (float) r.w)
                     break;
                 cut = i;
             }
-            used = text_at (c, r.x, base, s, cut, size, rgb);
-            used += text_at (c, r.x + used, base, dots, 3, size, rgb);
+            used = TextAt (c, r.x, base, s, cut, size, rgb);
+            used += TextAt (c, r.x + used, base, dots, 3, size, rgb);
         }
     }
     c->clip = old;

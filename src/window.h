@@ -54,34 +54,34 @@ enum : int { EDGE_TOP    = 1,
 
 struct Window {
     const char * backend;
-    int          fd;          // wait for this to be readable, then call dispatch
+    int          fd;          // wait for this to be readable, then call Dispatch
     int          w, h;        // canvas pixels
     float        scale;
     bool         closed;           // the user asked to close, or the connection was lost
     bool         needs_bar;        // nobody draws a title bar for us
     Vec<Event>   events;
-    void (*dispatch) (Window *);        // also call when timeout() expires
-    int (*timeout) (Window *);          // milliseconds, -1 for none
-    bool (*ready) (Window *);           // may present now
-    void (*present) (Window *, const Canvas *);
-    void (*set_cursor) (Window *, Cursor);
-    void (*copy) (Window *, const char * text);
-    void (*start_move) (Window *);        // these four only matter with needs_bar
-    void (*start_resize) (Window *, int edges);
-    void (*minimize) (Window *);
-    void (*maximize) (Window *);
+    void (*Dispatch) (Window *);        // also call when Timeout() expires
+    int (*Timeout) (Window *);          // milliseconds, -1 for none
+    bool (*Ready) (Window *);           // may present now
+    void (*Present) (Window *, const Canvas *);
+    void (*SetCursor) (Window *, Cursor);
+    void (*Copy) (Window *, const char * text);
+    void (*StartMove) (Window *);        // these four only matter with needs_bar
+    void (*StartResize) (Window *, int edges);
+    void (*Minimize) (Window *);
+    void (*Maximize) (Window *);
 };
 
 // nullptr when unavailable.
-Window * wayland_open (const char * title, int w, int h);
-Window * x11_open (const char * title, int w, int h);
+Window * WaylandOpen (const char * title, int w, int h);
+Window * X11Open (const char * title, int w, int h);
 
-u32  keysym_char (u32 keysym);                                  // 0 if it types nothing
-u32  keypad (u32 keysym);                                       // keypad arrows and friends as the ordinary keys
-void xkb_parse (const char * text, u32 syms[256][4][4]);        // [key code][group][level]
+u32  KeysymChar (u32 keysym);                                  // 0 if it types nothing
+u32  Keypad (u32 keysym);                                      // keypad arrows and friends as the ordinary keys
+void XkbParse (const char * text, u32 syms[256][4][4]);        // [key code][group][level]
 // Both protocols report modifiers with the same bits.
 static inline u32
-mods_from (u32 st)
+ModsFrom (u32 st)
 {
     return (st & 1) | (st & 4) >> 1 | (st & 8) >> 1;
 }

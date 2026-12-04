@@ -16,26 +16,26 @@ typedef int64_t  i64;
 
 template <class T>
 static inline T
-min (T a, T b)
+Min (T a, T b)
 {
     return b < a ? b : a;
 }
 template <class T>
 static inline T
-max (T a, T b)
+Max (T a, T b)
 {
     return a < b ? b : a;
 }
 template <class T>
 static inline T
-clamp (T v, T lo, T hi)
+Clamp (T v, T lo, T hi)
 {
     return v < lo ? lo : hi < v ? hi :
                                   v;
 }
 template <class T>
 static inline void
-swap (T & a, T & b)
+Swap (T & a, T & b)
 {
     T t = a;
     a   = b;
@@ -45,26 +45,26 @@ swap (T & a, T & b)
 // One past the last element, to walk an array with a pointer.
 template <class T, size_t N>
 static inline T *
-array_end (T (&a)[N])
+ArrayEnd (T (&a)[N])
 {
     return a + N;
 }
 
 [[noreturn]] static inline void
-die (const char * msg)
+Die (const char * msg)
 {
     fprintf (stderr, "cleaner: %s\n", msg);
     abort ();
 }
 
-// Growable array of plain data. No destructor: call release().
+// Growable array of plain data. No destructor: call Release().
 template <class T>
 struct Vec {
     T *    d;
     size_t n, cap;
 
     void
-    reserve (size_t want)
+    Reserve (size_t want)
     {
         T *    p;
         size_t c = cap ? cap * 2 : 16;
@@ -75,34 +75,34 @@ struct Vec {
             c = want;
         p = (T *) realloc ((void *) d, c * sizeof (T));
         if (!p)
-            die ("out of memory");
+            Die ("out of memory");
         d   = p;
         cap = c;
     }
     T *
-    push (const T & v)
+    Push (const T & v)
     {
         T copy = v;        // v may live inside d
-        reserve (n + 1);
+        Reserve (n + 1);
         d[n] = copy;
         return &d[n++];
     }
     void
-    append (const T * src, size_t count)
+    Append (const T * src, size_t count)
     {
         if (!count)
             return;
-        reserve (n + count);
+        Reserve (n + count);
         memcpy ((void *) (d + n), (const void *) src, count * sizeof (T));
         n += count;
     }
     void
-    clear ()
+    Clear ()
     {
         n = 0;
     }
     void
-    release ()
+    Release ()
     {
         free ((void *) d);
         d = nullptr;
@@ -120,9 +120,9 @@ struct Vec {
     }
 };
 
-template <class T, class Less>
+template <class T, class Order>
 static void
-sift_down (T * a, size_t i, size_t n, Less less)
+SiftDown (T * a, size_t i, size_t n, const Order & order)
 {
     size_t c;
 
@@ -130,19 +130,19 @@ sift_down (T * a, size_t i, size_t n, Less less)
         c = i * 2 + 1;
         if (c >= n)
             return;
-        if (c + 1 < n && less (a[c], a[c + 1]))
+        if (c + 1 < n && order.Less (a[c], a[c + 1]))
             c++;
-        if (!less (a[i], a[c]))
+        if (!order.Less (a[i], a[c]))
             return;
-        swap (a[i], a[c]);
+        Swap (a[i], a[c]);
         i = c;
     }
 }
 
 // Quicksort, falling back to heapsort when a range partitions badly.
-template <class T, class Less>
+template <class T, class Order>
 static void
-sort_range (T * a, size_t n, Less less, int depth)
+SortRange (T * a, size_t n, const Order & order, int depth)
 {
     size_t i, e, m, j, left;
     T      pivot, v;
@@ -150,71 +150,71 @@ sort_range (T * a, size_t n, Less less, int depth)
     while (n > 16) {
         if (depth-- == 0) {
             for (i = n / 2; i-- > 0;)
-                sift_down (a, i, n, less);
+                SiftDown (a, i, n, order);
             for (e = n - 1; e > 0; e--) {
-                swap (a[0], a[e]);
-                sift_down (a, 0, e, less);
+                Swap (a[0], a[e]);
+                SiftDown (a, 0, e, order);
             }
             return;
         }
         m = n / 2;
-        if (less (a[m], a[0]))
-            swap (a[m], a[0]);
-        if (less (a[n - 1], a[0]))
-            swap (a[n - 1], a[0]);
-        if (less (a[n - 1], a[m]))
-            swap (a[n - 1], a[m]);
+        if (order.Less (a[m], a[0]))
+            Swap (a[m], a[0]);
+        if (order.Less (a[n - 1], a[0]))
+            Swap (a[n - 1], a[0]);
+        if (order.Less (a[n - 1], a[m]))
+            Swap (a[n - 1], a[m]);
         pivot = a[m];
         i     = 0;
         j     = n - 1;
         for (;;) {
-            while (less (a[i], pivot))
+            while (order.Less (a[i], pivot))
                 i++;
-            while (less (pivot, a[j]))
+            while (order.Less (pivot, a[j]))
                 j--;
             if (i >= j)
                 break;
-            swap (a[i], a[j]);
+            Swap (a[i], a[j]);
             i++;
             j--;
         }
         left = j + 1;
         if (left < n - left) {
-            sort_range (a, left, less, depth);
+            SortRange (a, left, order, depth);
             a += left;
             n -= left;
         } else {
-            sort_range (a + left, n - left, less, depth);
+            SortRange (a + left, n - left, order, depth);
             n = left;
         }
     }
     for (i = 1; i < n; i++) {
         v = a[i];
         j = i;
-        for (; j > 0 && less (v, a[j - 1]); j--)
+        for (; j > 0 && order.Less (v, a[j - 1]); j--)
             a[j] = a[j - 1];
         a[j] = v;
     }
 }
-template <class T, class Less>
+template <class T, class Order>
 static void
-sort (T * a, size_t n, Less less)
+Sort (T * a, size_t n, const Order & order)
 {
     int    depth = 2;
     size_t k;
 
     for (k = n; k; k >>= 1)
         depth += 2;
-    sort_range (a, n, less, depth);
+    SortRange (a, n, order, depth);
 }
 
 static inline char
-lower (char c)
+Lower (char c)
 {
     return c >= 'A' && c <= 'Z' ? (char) (c + 32) : c;
 }
 
 // "1.4 GiB"; buf needs 16 bytes.
-const char * fmt_size (u64 bytes, char * buf);
+const char * FmtSize (u64 bytes, char * buf);
 // "1,234,567"; buf needs 32 bytes.
-const char * fmt_count (u64 v, char * buf);
+const char * FmtCount (u64 v, char * buf);

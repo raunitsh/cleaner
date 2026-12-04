@@ -69,12 +69,12 @@ struct Tree {
     u32       stamp;
 
     u64
-    size (u32 i) const
+    Size (u32 i) const
     {
         return by_length ? nodes[i].bytes : nodes[i].disk;
     }
     const char *
-    name (u32 i) const
+    Name (u32 i) const
     {
         return names + nodes[i].name;
     }
@@ -114,34 +114,34 @@ struct Scan {
     bool            joinable;
 };
 
-u64 now_ns ();
+u64 NowNs ();
 
 // Starts scanning in the background. False, with err filled, if path is unusable.
-bool scan_start (Scan * s, const char * path, int notify_fd, char * err, size_t errn);
-int  scan_state (Scan * s);
-void scan_stop (Scan * s);        // asks; the state still reaches SCAN_DONE
-void scan_wait (Scan * s);
-void scan_reset (Scan * s);        // stops, waits and frees everything
+bool ScanStart (Scan * s, const char * path, int notify_fd, char * err, size_t errn);
+int  GetScanState (Scan * s);
+void ScanStop (Scan * s);        // asks; the state still reaches SCAN_DONE
+void ScanWait (Scan * s);
+void ScanReset (Scan * s);        // stops, waits and frees everything
 
 // Full path of a node, NUL-terminated, into out (replacing its contents).
-void tree_path (const Tree * t, u32 i, Vec<char> * out);
+void TreePath (const Tree * t, u32 i, Vec<char> * out);
 // open() that also copes with paths beyond PATH_MAX.
-int open_long (const char * path, int flags);
+int OpenLong (const char * path, int flags);
 // Directory holding a node opened O_PATH, for *at() calls. -1 on error.
-int tree_open_parent (const Tree * t, u32 i);
+int TreeOpenParent (const Tree * t, u32 i);
 
 // Reorders children by size. Indices listed in track are updated to follow
 // their nodes. At most 8 may be tracked.
-void tree_sort_all (Tree * t, u32 ** track, int ntrack);
-void tree_sort_block (Tree * t, u32 dir, u32 ** track, int ntrack);
-void tree_summary (const Tree * t, Summary * out);
-bool tree_is_inside (const Tree * t, u32 i, u32 dir);        // i == dir counts
+void TreeSortAll (Tree * t, u32 ** track, int ntrack);
+void TreeSortBlock (Tree * t, u32 dir, u32 ** track, int ntrack);
+void TreeSummary (const Tree * t, Summary * out);
+bool TreeIsInside (const Tree * t, u32 i, u32 dir);        // i == dir counts
 
 // Room for this many more nodes and name bytes?
-bool tree_has_room (const Tree * t, u64 nodes, u64 names);
+bool TreeHasRoom (const Tree * t, u64 nodes, u64 names);
 struct stat;
 // Everything except parent and name. dev is the filesystem being scanned.
-Node node_from_stat (const char * name, const struct stat * st, u64 dev);
+Node NodeFromStat (const char * name, const struct stat * st, u64 dev);
 
-void ext_of (const char * name, u32 len, char out[16]);
-Cat  cat_of_ext (const char * ext);
+void ExtOf (const char * name, u32 len, char out[16]);
+Cat  CatOfExt (const char * ext);
