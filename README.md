@@ -1,86 +1,68 @@
 # Cleaner
 
-Shows what is using the space on a drive: a folder tree, a treemap coloured by
-file type, the largest files, and search with size, age and type filters.
-Unwanted items can be moved to the trash or deleted.
+Shows what is taking up space on your drive, and lets you trash or delete it.
 
-It uses the C library and nothing else: no C++ standard library, no GUI toolkit,
-no Wayland or X11 client libraries. Window protocols, text rendering, widgets and
-the treemap are all in `src/`.
+- Folder tree, and a treemap coloured by file type
+- Largest files, with search and filters for size, age and type
+- Written from scratch in C++ with only the C library
+
+## Dependencies / Requirements
+
+- To run: glibc, and a Wayland or X11 desktop
+- To build: g++ 13 or later, or clang++, and the Linux kernel headers
+- Optional: `xdg-open`, to open files from the app
+- Optional: a TrueType font such as Noto Sans; a basic one is built in
+
+## Supported platforms
+
+- Linux on x86-64, tested on KDE Plasma (Wayland) and X11
+- Untested: other processors
+- Not supported: Windows, macOS, BSD
+
+## Limits
+
+- Btrfs subvolumes and ZFS datasets are skipped
+- Changes made by other programs show up only after a rescan
+- Items are removed one at a time, and deleting cannot be undone
+- The file list shows the 2,000 largest matches
+- Chinese, Japanese, Korean and emoji file names usually show as boxes
+- Text cannot be pasted into the search and folder fields
+- Dark theme only
 
 ## Build and run
 
-    ./build.sh                  # makes build/release/cleaner
-    build/release/cleaner       # choose a drive, or pass a folder
-    build/release/cleaner --cli ~/Downloads
+    ./build.sh
+    build/release/cleaner                     # choose a drive
+    build/release/cleaner ~/Downloads         # or scan a folder
+    build/release/cleaner --cli ~/Downloads   # text report, no window
 
-Needs g++ 13 or later on Linux. `./build.sh asan test && build/asan/test` runs the
-tests under AddressSanitizer; `tsan` and `debug` work too.
+To run the tests:
 
-Wayland is used when available, X11 otherwise. `CLEANER_BACKEND=x11` or `wayland`
-forces one, and `CLEANER_FONT=/path/font.ttf` picks a font.
+    ./build.sh asan test && build/asan/test
 
 ## Keys
 
 | Key | Action |
 |---|---|
-| Arrows, Home, End, Page Up/Down | Move in the folder tree |
+| Arrows | Move in the folder tree |
 | Enter, Backspace | Zoom the treemap in, out |
-| Ctrl+F or / | Search (`.iso` finds that ending) |
+| Ctrl+F | Search (`.iso` finds that ending) |
 | Ctrl+L | Type a folder to scan |
-| F5 | Rescan |
 | Ctrl+C | Copy the selected path |
-| Delete | Move to trash (asks first) |
+| F5 | Rescan |
+| Delete | Move to trash |
 
-The bottom panel folds away with the arrow at its right end, or by dragging its top
-edge down. A click on any of its tabs brings it back.
+Right-click an item for more, including "Delete permanently".
 
-## How it counts
+## Good to know
 
-- "On disk" is allocated space, as `du` reports it. "File size" is file length.
-- A hard-linked file counts once, at its first path in name order.
-- Symlinks are not followed and other mounted drives are not entered.
-- Folders that could not be read are listed under "Left out".
-
-## Removing things
-
-"Move to trash" uses the desktop's normal trash, so space is freed only when that
-is emptied. "Delete permanently", in the right-click menu, frees it at once and
-cannot be undone. Items already in the trash can be deleted that way too.
-
-Both read the item again before asking, so the question shows what is there now,
-including how much space it really frees when files have hard links elsewhere.
-Both refuse system folders, your home folder itself, the scanned folder, and
-folders with something mounted inside. They are off when running as root.
-Deleting never follows symlinks and leaves alone anything replaced since you were
-asked. Files that cannot be deleted are skipped and reported.
-
-The folder tree, totals and free space are updated in place afterwards. If other
-programs changed something, use "Rescan this folder" or F5.
-
-## Files
-
-| File | Contents |
-|---|---|
-| `base.h` | Array, sort, small helpers |
-| `scan` | Threaded scanner, file tree, totals by type |
-| `edit` | Updates the tree after a change, without a new scan |
-| `treemap` | Layout |
-| `draw`, `font` | Software canvas, TrueType reader and rasteriser |
-| `window.h`, `wayland`, `x11`, `keys` | Desktop backends |
-| `trash` | Rules for removing things, trash, permanent deletion |
-| `ui` | Every screen |
-| `main` | Window loop, report mode, `--script` for tests |
-
-## Limits
-
-- If a file gains a second hard link after a scan, it may count twice until the
-  folders of both names are rescanned.
-- Closing the window during a deletion stops it; what is gone stays gone.
-- Fonts must have TrueType outlines, so Chinese, Japanese, Korean and emoji names
-  usually show as boxes.
-- No input methods, and no right-to-left text layout.
+- "On disk" is the space used on the drive; "File size" is the length of the files
+- A file with several hard links is counted once
+- Other mounted drives are not included
+- Folders that could not be read are listed under "Left out"
+- Trashed items free space only when you empty the trash
+- Cleaner always asks before removing anything, and refuses system folders
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE).
+[MIT](LICENSE)
