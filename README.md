@@ -32,6 +32,9 @@ forces one, and `CLEANER_FONT=/path/font.ttf` picks a font.
 | Ctrl+C | Copy the selected path |
 | Delete | Move to trash (asks first) |
 
+The bottom panel folds away with the arrow at its right end, or by dragging its top
+edge down. A click on any of its tabs brings it back.
+
 ## How it counts
 
 - "On disk" is allocated space, as `du` reports it. "File size" is file length.

@@ -97,6 +97,7 @@ struct Ui {
 
     Tab tab;
     float split_x, split_y;
+    bool folded; // bottom panel shows only its tabs; split_y keeps its height
     Vec<u32> found;
     u32 job_at;
     bool searching;
@@ -1029,6 +1030,7 @@ static void show_files(Ui *ui, int cat, const char *query) {
     edit_set(&ui->search, query);
     ui->f_size = ui->f_age = 0;
     ui->tab = TAB_FILES;
+    ui->folded = false;
     start_search(ui);
 }
 
@@ -1137,17 +1139,34 @@ static void draw_bottom(Ui *ui, Rect r) {
     for (int k = 0; k < 3; k++) {
         int w = label_w(ui, names[k]) + sc(ui, 22);
         Rect tab = {x, r.y, w, th};
-        bool on = ui->tab == k;
+        bool on = ui->tab == k && !ui->folded;
         if (over(ui, tab)) ui->cursor = CUR_HAND;
         text_in(c, tab, names[k], font(ui), on ? C_INK : over(ui, tab) ? C_INK2 : C_MUTED, CENTER);
         if (on) fill(c, {tab.x + sc(ui, 8), r.y + th - sc(ui, 2), w - sc(ui, 16), sc(ui, 2)}, C_ACCENT);
         if (clicked(ui, tab) && !on) {
+            if (ui->tab != k) ui->ext_y = 0;
             ui->tab = (Tab)k;
-            ui->ext_y = 0;
+            ui->folded = false;
             ui->dirty = true;
         }
         x += w;
     }
+    Rect fold = {r.x + r.w - sc(ui, 36), r.y + sc(ui, 3), sc(ui, 30), th - sc(ui, 6)};
+    if (over(ui, fold)) {
+        ui->cursor = CUR_HAND;
+        round_rect(c, fold, sc(ui, 4), C_RAISED);
+        snprintf(ui->tip, sizeof ui->tip, ui->folded ? "Show the panel" : "Hide the panel");
+    }
+    float cx = (float)fold.x + (float)fold.w / 2, cy = (float)fold.y + (float)fold.h / 2, s = 4 * ui->scale, d = ui->folded ? -s : s;
+    float arrow[3][2] = {{cx - s, cy - d * 0.5f}, {cx + s, cy - d * 0.5f}, {cx, cy + d * 0.7f}};
+    poly(c, arrow, 3, C_INK2);
+    if (clicked(ui, fold)) {
+        ui->folded = !ui->folded;
+        if (ui->focus == FOCUS_SEARCH) ui->focus = FOCUS_TREE; // its field is hidden now
+        ui->dirty = true;
+        return;
+    }
+    if (r.h <= th) return;
     fill(c, {r.x, r.y + th, r.w, 1}, C_LINE);
     Rect body = {r.x, r.y + th + 1, r.w, r.h - th - 1};
     if (ui->tab == TAB_FILES) draw_files(ui, body);
@@ -1295,7 +1314,7 @@ static void draw_status(Ui *ui, Rect r) {
     Rect rr = {r.x + r.w - pad - w, r.y, w, r.h};
     text_in(c, rr, s, ss, t->partial ? C_WARN : C_MUTED, RIGHT);
     if (errs && over(ui, rr)) ui->cursor = CUR_HAND;
-    if (errs && clicked(ui, rr)) ui->tab = TAB_SKIPPED, ui->ext_y = 0, ui->dirty = true;
+    if (errs && clicked(ui, rr)) ui->tab = TAB_SKIPPED, ui->folded = false, ui->ext_y = 0, ui->dirty = true;
     Rect l = {r.x + pad, r.y, r.w - 3 * pad - w, r.h};
     fmt_size(t->size(ui->sel), b1);
     int sw = text_width(b1, strlen(b1), ss);
@@ -1308,14 +1327,20 @@ static void draw_main(Ui *ui, Rect r) {
     Rect status = {r.x, r.y + r.h - sh, r.w, sh};
     r.h -= sh;
     if (ui->drag == DRAG_SPLIT_X) ui->split_x = (float)(ui->in.mx - r.x) / (float)max(r.w, 1);
-    if (ui->drag == DRAG_SPLIT_Y) ui->split_y = (float)(r.y + r.h - ui->in.my) / (float)max(r.h, 1);
+    if (ui->drag == DRAG_SPLIT_Y) {
+        int want = r.y + r.h - ui->in.my;
+        ui->folded = want < sc(ui, 75); // dragged (almost) shut
+        ui->split_y = ui->folded ? ui->drag_off : (float)want / (float)max(r.h, 1);
+        if (ui->folded && ui->focus == FOCUS_SEARCH) ui->focus = FOCUS_TREE;
+    }
     int left = clamp((int)(ui->split_x * (float)r.w), min(sc(ui, 240), r.w / 2), max(r.w - sc(ui, 260), r.w / 2));
     int bottom = clamp((int)(ui->split_y * (float)r.h), min(sc(ui, 120), r.h / 2), max(r.h - sc(ui, 180), r.h / 2));
+    if (ui->folded) bottom = min(sc(ui, 30), r.h / 2); // the tabs alone
     Rect gx = {r.x + left, r.y, grip, r.h - bottom - grip}, gy = {r.x, r.y + r.h - bottom - grip, r.w, grip};
     if (over(ui, gx) || ui->drag == DRAG_SPLIT_X) ui->cursor = CUR_EW;
     if (over(ui, gy) || ui->drag == DRAG_SPLIT_Y) ui->cursor = CUR_NS;
     if (pressed(ui, gx)) ui->drag = DRAG_SPLIT_X;
-    if (pressed(ui, gy)) ui->drag = DRAG_SPLIT_Y;
+    if (pressed(ui, gy)) ui->drag = DRAG_SPLIT_Y, ui->drag_off = ui->split_y;
 
     draw_tree(ui, {r.x, r.y, left, r.h - bottom - grip});
     Rect m = {r.x + left + grip, r.y, r.w - left - grip, r.h - bottom - grip};
@@ -1578,7 +1603,7 @@ static void tree_key(Ui *ui, const Event &e) {
     if (ui->rows_stale) build_rows(ui);
     size_t at = 0;
     while (at + 1 < ui->rows.n && ui->rows[at].node != ui->sel) at++;
-    i64 to = -1, page = max(1, (int)((float)ui->cv.h * (1 - ui->split_y)) / sc(ui, 24) - 6);
+    i64 to = -1, page = max(1, (int)((float)ui->cv.h * (ui->folded ? 1 : 1 - ui->split_y)) / sc(ui, 24) - 6);
     switch (e.key) {
     case KEY_UP: to = (i64)at - 1; break;
     case KEY_DOWN: to = (i64)at + 1; break;
@@ -1611,6 +1636,7 @@ static void tree_key(Ui *ui, const Event &e) {
     default:
         if (e.text == '/') {
             ui->tab = TAB_FILES;
+            ui->folded = false;
             ui->focus = FOCUS_SEARCH;
             ui->search.all = ui->search.n > 0;
         }
@@ -1659,6 +1685,7 @@ static void key(Ui *ui, const Event &e) {
     }
     if (ctrl && letter == 'f') {
         ui->tab = TAB_FILES;
+        ui->folded = false;
         ui->focus = FOCUS_SEARCH;
         ui->search.all = ui->search.n > 0;
         return;
