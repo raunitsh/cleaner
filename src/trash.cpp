@@ -34,6 +34,8 @@ home_trash (char out[PATH_MAX])
     const char *x = getenv ("XDG_DATA_HOME"), *h = getenv ("HOME");
     char        base[PATH_MAX];
     int         n;
+    char        real[PATH_MAX];        // paths from a scan are resolved, so compare resolved
+
     if (x && x[0] == '/')
         n = snprintf (base, sizeof base, "%s", x);
     else if (h && h[0] == '/')
@@ -42,7 +44,6 @@ home_trash (char out[PATH_MAX])
         return false;
     if (n >= (int) sizeof base)
         return false;
-    char real[PATH_MAX];        // paths from a scan are resolved, so compare resolved
     return snprintf (out, PATH_MAX, "%s/Trash", realpath (base, real) ? real : base) < PATH_MAX;
 }
 
@@ -54,11 +55,14 @@ trash_of (const char * path)
     auto inside = [&] (size_t n) {
         return !strncmp (path + n, "/files/", 7) && path[n + 7] ? n : 0;
     };
+    const char * p;
+    size_t       n;
+
     if (home_trash (home) && under (path, home))
         return inside (strlen (home));
     // On other drives: <top>/.Trash-<uid>/files and <top>/.Trash/<uid>/files
-    for (const char * p = path; (p = strstr (p, "/.Trash")); p++) {
-        size_t n = (size_t) (p - path) + 7;
+    for (p = path; (p = strstr (p, "/.Trash")); p++) {
+        n = (size_t) (p - path) + 7;
         if (path[n] == '-')
             return inside (n + strcspn (path + n, "/"));
         if (path[n] == '/')
@@ -87,12 +91,19 @@ mount_unescape (char * s)
 static bool
 mount_below (const Tree * t, u32 node, const char * path)
 {
-    bool mounted = false;
-    if (FILE * f = fopen ("/proc/self/mounts", "re")) {
-        char * line = nullptr;
-        size_t cap  = 0;
+    bool         mounted = false;
+    FILE *       f;
+    char *       save, *mnt;
+    const Node * n;
+    u32          i;
+    char *       line  = nullptr;
+    size_t       cap   = 0;
+    Vec<u32>     todo  = {};
+    bool         found = false;
+
+    if ((f = fopen ("/proc/self/mounts", "re"))) {
         while (!mounted && getline (&line, &cap, f) > 0) {
-            char *save, *mnt = strtok_r (line, " ", &save) ? strtok_r (nullptr, " ", &save) : nullptr;
+            mnt = strtok_r (line, " ", &save) ? strtok_r (nullptr, " ", &save) : nullptr;
             if (!mnt)
                 continue;
             mount_unescape (mnt);
@@ -103,12 +114,10 @@ mount_below (const Tree * t, u32 node, const char * path)
     }
     if (mounted)
         return true;
-    Vec<u32> todo = {};
     todo.push (node);
-    bool found = false;
     while (todo.n && !found) {
-        const Node & n = t->nodes[todo[--todo.n]];
-        for (u32 i = n.first; i < n.first + n.count && !found; i++) {
+        n = &t->nodes[todo[--todo.n]];
+        for (i = n->first; i < n->first + n->count && !found; i++) {
             found = t->nodes[i].flags & F_MOUNT;
             if (t->nodes[i].count)
                 todo.push (i);
@@ -121,6 +130,12 @@ mount_below (const Tree * t, u32 node, const char * path)
 static const char *
 refusal (const Tree * t, u32 node, const char * path, bool permanent)
 {
+    char        home[PATH_MAX], trash[PATH_MAX];
+    bool        have_home, have_trash, trashed;
+    const char *p, *const *s;
+    static const char * const system[] = {"/usr", "/etc", "/boot", "/efi", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/var", "/proc",
+                                          "/sys", "/dev", "/run", "/opt", "/srv", "/root", "/nix", "/snap", "/lost+found"};
+
     if (geteuid () == 0)
         return "Removing things is turned off when running as root.";
     if (node == 0)
@@ -129,17 +144,16 @@ refusal (const Tree * t, u32 node, const char * path, bool permanent)
         return "Another drive is mounted here.";
     if (!strchr (path + 1, '/'))
         return "Top-level folders are protected.";
-    char home[PATH_MAX], trash[PATH_MAX];
-    bool have_home = get_home (home);
+    have_home = get_home (home);
     if (have_home && under (home, path))
         return "This contains your home folder.";
-    bool have_trash = home_trash (trash);
+    have_trash = home_trash (trash);
     if (have_trash) {
         if (under (trash, path))
             return "This contains the trash itself.";
     }
-    bool trashed = have_trash && under (path, trash);
-    for (const char * p = path; (p = strstr (p, "/.Trash")); p++)
+    trashed = have_trash && under (path, trash);
+    for (p = path; (p = strstr (p, "/.Trash")); p++)
         trashed |= !p[7] || p[7] == '/' || p[7] == '-';
     if (trashed && !permanent)
         return "This is already in the trash.";
@@ -151,10 +165,8 @@ refusal (const Tree * t, u32 node, const char * path, bool permanent)
         return nullptr;
     if (under (path, "/run/media"))
         return nullptr;
-    static const char * const system[] = {"/usr", "/etc", "/boot", "/efi", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/var", "/proc",
-                                          "/sys", "/dev", "/run", "/opt", "/srv", "/root", "/nix", "/snap", "/lost+found"};
-    for (const char * s : system)
-        if (under (path, s))
+    for (s = system; s < array_end (system); s++)
+        if (under (path, *s))
             return "This belongs to the system. Use your package manager instead.";
     return nullptr;
 }
@@ -162,9 +174,11 @@ refusal (const Tree * t, u32 node, const char * path, bool permanent)
 const char *
 removal_refusal (const Tree * t, u32 node, bool permanent)
 {
-    Vec<char> p = {};
+    Vec<char>    p = {};
+    const char * r;
+
     tree_path (t, node, &p);
-    const char * r = refusal (t, node, p.d, permanent);
+    r = refusal (t, node, p.d, permanent);
     p.release ();
     return r;
 }
@@ -172,9 +186,11 @@ removal_refusal (const Tree * t, u32 node, bool permanent)
 static bool
 make_dirs (const char * path)
 {
-    char p[PATH_MAX];
+    char   p[PATH_MAX];
+    char * s;
+
     snprintf (p, sizeof p, "%s", path);
-    for (char * s = p + 1; *s; s++) {
+    for (s = p + 1; *s; s++) {
         if (*s != '/')
             continue;
         *s = 0;
@@ -203,8 +219,10 @@ static void
 percent (Vec<char> * out, const char * s)
 {
     static const char hex[] = "0123456789ABCDEF";
+    u8                c;
+
     for (; *s; s++) {
-        u8 c = (u8) *s;
+        c = (u8) *s;
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || strchr ("/-_.~", c)) {
             out->push ((char) c);
         } else {
@@ -227,14 +245,25 @@ trash_move (const Tree * t, u32 node, const Ident & seen, TrashedTo * to, char *
     };
     const char * name = t->name (node);
     const Node   n    = t->nodes[node];
+    char         real[PATH_MAX];        // as a scan would see it
+    const char * why, *rel, *base_dir;
+    struct stat  st, ts, x;
+    bool         home, wrote;
+    size_t       cut, base;
+    char         up[PATH_MAX], when[32], as[NAME_MAX + 1], ti[NAME_MAX + 1];
+    char *       s;
+    time_t       now;
+    struct tm    tm;
+    int          i, f, r, e, fds[4];
+    const int *  fd;
+
     tree_path (t, node, &path);
     do {
-        if (const char * r = refusal (t, node, path.d, false)) {
-            snprintf (err, errn, "%s", r);
+        if ((why = refusal (t, node, path.d, false))) {
+            snprintf (err, errn, "%s", why);
             break;
         }
         pfd = tree_open_parent (t, node);
-        struct stat st, ts;
         if (pfd < 0 || fstatat (pfd, name, &st, AT_SYMLINK_NOFOLLOW) < 0) {
             fail ("Cannot find it any more");
             break;
@@ -245,19 +274,18 @@ trash_move (const Tree * t, u32 node, const Ident & seen, TrashedTo * to, char *
         }
         // The home trash if it is on the same filesystem, otherwise one at the
         // top of the filesystem the item lives on.
-        const char * rel  = path.d;
-        bool         home = home_trash (dir) && make_dirs (dir) && stat (dir, &ts) == 0 && ts.st_dev == st.st_dev;
+        rel  = path.d;
+        home = home_trash (dir) && make_dirs (dir) && stat (dir, &ts) == 0 && ts.st_dev == st.st_dev;
         if (!home) {
             if (path.n > sizeof top) {
                 snprintf (err, errn, "The path is too long.");
                 break;
             }
             memcpy (top, path.d, path.n);
-            size_t cut = path.n - 1;
+            cut = path.n - 1;
             for (;;) {        // shorten top while its parent is on the same filesystem
-                char up[PATH_MAX];
                 memcpy (up, top, cut + 1);
-                char * s = strrchr (up, '/');
+                s = strrchr (up, '/');
                 if (!s)
                     break;
                 if (s == up)
@@ -293,9 +321,7 @@ trash_move (const Tree * t, u32 node, const Ident & seen, TrashedTo * to, char *
             fail ("Cannot use the trash folder");
             break;
         }
-        char      when[32];
-        time_t    now = time (nullptr);
-        struct tm tm;
+        now = time (nullptr);
         localtime_r (&now, &tm);
         strftime (when, sizeof when, "%Y-%m-%dT%H:%M:%S", &tm);
         info.append ("[Trash Info]\nPath=", 18);
@@ -304,42 +330,39 @@ trash_move (const Tree * t, u32 node, const Ident & seen, TrashedTo * to, char *
         info.append (when, strlen (when));
         info.push ('\n');
 
-        size_t base = min ((size_t) n.len, (size_t) 225);
+        base = min ((size_t) n.len, (size_t) 225);
         while (base < n.len && base && ((u8) name[base] & 0xc0) == 0x80)
             base--;        // keep characters whole
-        for (int i = 1; i < 10000 && !ok; i++) {
-            char as[NAME_MAX + 1], ti[NAME_MAX + 1];
+        for (i = 1; i < 10000 && !ok; i++) {
             if (i == 1)
                 snprintf (as, sizeof as, "%.*s", (int) base, name);
             else
                 snprintf (as, sizeof as, "%.*s.%d", (int) base, name, i);
             snprintf (ti, sizeof ti, "%.*s.trashinfo", 240, as);
-            int f = openat (ifd, ti, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+            f = openat (ifd, ti, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
             if (f < 0 && errno == EEXIST)
                 continue;
             if (f < 0) {
                 fail ("Cannot write to the trash");
                 break;
             }
-            bool wrote = write (f, info.d, info.n) == (ssize_t) info.n;
-            wrote      = close (f) == 0 && wrote;
+            wrote = write (f, info.d, info.n) == (ssize_t) info.n;
+            wrote = close (f) == 0 && wrote;
             if (!wrote) {
                 fail ("Cannot write to the trash");
                 unlinkat (ifd, ti, 0);
                 break;
             }
-            int r = renameat2 (pfd, name, ffd, as, RENAME_NOREPLACE);
+            r = renameat2 (pfd, name, ffd, as, RENAME_NOREPLACE);
             if (r < 0 && (errno == EINVAL || errno == ENOSYS)) {        // filesystem lacks NOREPLACE
-                struct stat x;
                 if (fstatat (ffd, as, &x, AT_SYMLINK_NOFOLLOW) == 0)
                     errno = EEXIST;
                 else
                     r = renameat (pfd, name, ffd, as);
             }
             if (r == 0) {
-                ok = true;
-                char         real[PATH_MAX];        // as a scan would see it
-                const char * base_dir = realpath (dir, real) ? real : dir;
+                ok       = true;
+                base_dir = realpath (dir, real) ? real : dir;
                 to->file.clear ();
                 to->info.clear ();
                 to->file.append (base_dir, strlen (base_dir));
@@ -350,7 +373,7 @@ trash_move (const Tree * t, u32 node, const Ident & seen, TrashedTo * to, char *
                 to->info.append (ti, strlen (ti) + 1);
                 break;
             }
-            int e = errno;
+            e = errno;
             unlinkat (ifd, ti, 0);
             errno = e;
             if (e == EEXIST || e == ENOTEMPTY)
@@ -359,10 +382,13 @@ trash_move (const Tree * t, u32 node, const Ident & seen, TrashedTo * to, char *
             break;
         }
     } while (false);
-    const int fds[] = {pfd, tfd, ffd, ifd};
-    for (int fd : fds)
-        if (fd >= 0)
-            close (fd);
+    fds[0] = pfd;
+    fds[1] = tfd;
+    fds[2] = ffd;
+    fds[3] = ifd;
+    for (fd = fds; fd < array_end (fds); fd++)
+        if (*fd >= 0)
+            close (*fd);
     path.release ();
     info.release ();
     return ok;
@@ -383,12 +409,14 @@ static int
 open_inside (int dir, const char * name, u64 dev)
 {
     struct open_how how = {};
-    how.flags           = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-    how.resolve         = RESOLVE_NO_XDEV | RESOLVE_NO_SYMLINKS | RESOLVE_BENEATH;
-    int fd              = (int) syscall (SYS_openat2, dir, name, &how, sizeof how);
+    int             fd;
+    struct stat     st;
+
+    how.flags   = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    how.resolve = RESOLVE_NO_XDEV | RESOLVE_NO_SYMLINKS | RESOLVE_BENEATH;
+    fd          = (int) syscall (SYS_openat2, dir, name, &how, sizeof how);
     if (fd < 0 && (errno == ENOSYS || errno == EPERM))
         fd = openat (dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    struct stat st;
     if (fd >= 0 && (fstat (fd, &st) < 0 || (u64) st.st_dev != dev)) {
         close (fd);
         errno = EXDEV;
@@ -404,13 +432,18 @@ static bool
 remove_contents (int fd, u64 dev, Deletion * d)
 {
     // Read the whole list first: deleting while reading may skip entries.
-    Vec<char> names = {};
-    char *    buf   = (char *) malloc (65536);
+    Vec<char>         names = {};
+    char *            buf   = (char *) malloc (65536);
+    ssize_t           got, off;
+    struct dirent64 * e;
+    const char *      nm;
+    size_t            i;
+    bool              ok = true;
+
     if (!buf)
         die ("out of memory");
-    bool ok = true;
     for (;;) {
-        ssize_t got = getdents64 (fd, buf, 65536);
+        got = getdents64 (fd, buf, 65536);
         if (got < 0 && errno == EINTR)
             continue;
         if (got < 0) {
@@ -419,10 +452,10 @@ remove_contents (int fd, u64 dev, Deletion * d)
         }
         if (got <= 0)
             break;
-        for (ssize_t off = 0; off < got;) {
-            struct dirent64 * e = (struct dirent64 *) (buf + off);
+        for (off = 0; off < got;) {
+            e = (struct dirent64 *) (buf + off);
             off += e->d_reclen;
-            const char * nm = e->d_name;
+            nm = e->d_name;
             if (nm[0] == '.' && (!nm[1] || (nm[1] == '.' && !nm[2])))
                 continue;
             names.push ((char) e->d_type);
@@ -430,7 +463,7 @@ remove_contents (int fd, u64 dev, Deletion * d)
         }
     }
     free (buf);
-    for (size_t i = 0; i < names.n; i += strlen (names.d + i + 1) + 2)
+    for (i = 0; i < names.n; i += strlen (names.d + i + 1) + 2)
         if (!remove_entry (fd, names.d + i + 1, (u8) names[i], dev, d))
             ok = false;
     names.release ();
@@ -441,10 +474,13 @@ remove_contents (int fd, u64 dev, Deletion * d)
 static bool
 remove_entry (int dir, const char * name, u8 type, u64 dev, Deletion * d)
 {
+    struct stat st;
+    int         fd;
+    int         flag = 0, denied = 0;
+
     if (__atomic_load_n (&d->cancel, __ATOMIC_RELAXED))
         return false;
     if (type == DT_UNKNOWN) {
-        struct stat st;
         if (fstatat (dir, name, &st, AT_SYMLINK_NOFOLLOW) < 0) {
             if (errno == ENOENT)
                 return true;
@@ -452,9 +488,8 @@ remove_entry (int dir, const char * name, u8 type, u64 dev, Deletion * d)
         }
         type = S_ISDIR (st.st_mode) ? DT_DIR : DT_REG;
     }
-    int flag = 0, denied = 0;
     if (type == DT_DIR) {
-        int fd = open_inside (dir, name, dev);
+        fd = open_inside (dir, name, dev);
         if (fd >= 0) {
             if (!remove_contents (fd, dev, d))
                 return false;
@@ -474,12 +509,17 @@ remove_entry (int dir, const char * name, u8 type, u64 dev, Deletion * d)
 bool
 delete_forever (const Tree * t, u32 node, const Ident & seen, Deletion * d)
 {
-    Vec<char> path = {};
-    tree_path (t, node, &path);
-    const char *no = refusal (t, node, path.d, true), *name = t->name (node);
-    int         pfd = no ? -1 : tree_open_parent (t, node);
-    struct stat st;
+    Vec<char>   path = {};
+    const char *no, *name;
+    int         pfd, fd;
+    struct stat st, op;
+    size_t      n;
     bool        ok = false;
+
+    tree_path (t, node, &path);
+    no   = refusal (t, node, path.d, true);
+    name = t->name (node);
+    pfd  = no ? -1 : tree_open_parent (t, node);
     if (no) {
         snprintf (d->err, sizeof d->err, "%s", no);
         d->failed++;
@@ -489,8 +529,7 @@ delete_forever (const Tree * t, u32 node, const Ident & seen, Deletion * d)
         snprintf (d->err, sizeof d->err, "It changed just now. Close this and try again.");
         d->failed++;
     } else if (S_ISDIR (st.st_mode)) {
-        int         fd = open_inside (pfd, name, (u64) st.st_dev);
-        struct stat op;
+        fd = open_inside (pfd, name, (u64) st.st_dev);
         if (fd >= 0 && (fstat (fd, &op) < 0 || op.st_ino != st.st_ino)) {        // swapped in between
             close (fd);
             fd    = -1;
@@ -511,7 +550,7 @@ delete_forever (const Tree * t, u32 node, const Ident & seen, Deletion * d)
     if (ok) {
         __atomic_add_fetch (&d->removed, 1, __ATOMIC_RELAXED);
         // A trashed item has a record beside it that would now be an orphan.
-        size_t n = trash_of (path.d);
+        n = trash_of (path.d);
         if (n && !strchr (path.d + n + 7, '/')) {
             d->info.append (path.d, n);
             d->info.append ("/info/", 6);

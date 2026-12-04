@@ -16,38 +16,47 @@ squarify (Layout * l, u32 dir, Rect r, int depth)
     const Tree * t    = l->t;
     const Node & d    = t->nodes[dir];
     double       left = 0;
-    for (u32 i = 0; i < d.count; i++)
+    u32          i, j, k;
+    double       scale, side, row, worst, biggest, a, sum, ratio, run;
+    bool         tall;
+    int          thick, at, len, to;
+    Rect         c;
+
+    for (i = 0; i < d.count; i++)
         left += (double) t->size (d.first + i);
-    u32 i = 0;
+    i = 0;
     while (i < d.count && r.w > 0 && r.h > 0 && left >= 1) {
-        double scale = (double) r.w * r.h / left;        // pixels per byte
+        scale = (double) r.w * r.h / left;        // pixels per byte
         if ((double) t->size (d.first + i) * scale < 6)
             return;        // sorted: the rest is smaller still
-        double side = min (r.w, r.h), row = 0, worst = 1e300;
-        double biggest = (double) t->size (d.first + i) * scale;
-        u32    j       = i;
+        side    = min (r.w, r.h);
+        row     = 0;
+        worst   = 1e300;
+        biggest = (double) t->size (d.first + i) * scale;
+        j       = i;
         for (; j < d.count; j++) {
-            double a = (double) t->size (d.first + j) * scale;
+            a = (double) t->size (d.first + j) * scale;
             if (a <= 0)
                 break;
-            double sum   = row + a;
-            double ratio = max (side * side * biggest / (sum * sum), sum * sum / (side * side * a));
+            sum   = row + a;
+            ratio = max (side * side * biggest / (sum * sum), sum * sum / (side * side * a));
             if (j > i && ratio > worst)
                 break;
             worst = ratio;
             row   = sum;
         }
-        bool tall  = r.w >= r.h;        // the row is a column on the left
-        int  thick = (int) (row / side + 0.5);
-        thick      = clamp (thick, 1, tall ? r.w : r.h);
+        tall  = r.w >= r.h;        // the row is a column on the left
+        thick = (int) (row / side + 0.5);
+        thick = clamp (thick, 1, tall ? r.w : r.h);
         if (j == d.count)
             thick = tall ? r.w : r.h;
-        double run = 0;
-        int    at = 0, len = (int) side;
-        for (u32 k = i; k < j; k++) {
+        run = 0;
+        at  = 0;
+        len = (int) side;
+        for (k = i; k < j; k++) {
             run += (double) t->size (d.first + k) * scale;
-            int  to = k + 1 == j ? len : min (len, (int) (run / row * len + 0.5));
-            Rect c  = tall ? Rect{r.x, r.y + at, thick, to - at} : Rect{r.x + at, r.y, to - at, thick};
+            to = k + 1 == j ? len : min (len, (int) (run / row * len + 0.5));
+            c  = tall ? Rect{r.x, r.y + at, thick, to - at} : Rect{r.x + at, r.y, to - at, thick};
             place (l, d.first + k, c, depth);
             at = to;
         }
@@ -63,23 +72,29 @@ squarify (Layout * l, u32 dir, Rect r, int depth)
 static void
 place (Layout * l, u32 node, Rect r, int depth)
 {
+    const Node * n;
+    Tile         tile;
+    size_t       me, before;
+    int          pad, head;
+    Rect         in;
+
     // The gap sits on the right and bottom, so neighbours share one.
     r.w -= l->gap;
     r.h -= l->gap;
     if (r.w <= 0 || r.h <= 0)
         return;
-    const Node & n    = l->t->nodes[node];
-    Tile         tile = {r, node, (u16) min (depth, 65535), 0, 1};
-    size_t       me   = l->out->n;
+    n    = &l->t->nodes[node];
+    tile = {r, node, (u16) min (depth, 65535), 0, 1};
+    me   = l->out->n;
     l->out->push (tile);
-    if (n.kind != K_DIR || !n.count || r.w < 8 || r.h < 8)
+    if (n->kind != K_DIR || !n->count || r.w < 8 || r.h < 8)
         return;
-    int  pad  = min (r.w, r.h) > 24 ? 2 * l->gap : l->gap;
-    int  head = r.h > l->header * 2 && r.w > l->header * 2 ? l->header : 0;
-    Rect in   = {r.x + pad, r.y + (head ? head : pad), r.w - 2 * pad + l->gap, r.h - pad - (head ? head : pad) + l->gap};
+    pad  = min (r.w, r.h) > 24 ? 2 * l->gap : l->gap;
+    head = r.h > l->header * 2 && r.w > l->header * 2 ? l->header : 0;
+    in   = {r.x + pad, r.y + (head ? head : pad), r.w - 2 * pad + l->gap, r.h - pad - (head ? head : pad) + l->gap};
     if (in.w <= 2 || in.h <= 2)
         return;
-    size_t before = l->out->n;
+    before = l->out->n;
     squarify (l, node, in, depth + 1);
     if (l->out->n > before || head)
         (*l->out)[me].leaf = 0;
@@ -89,10 +104,12 @@ place (Layout * l, u32 node, Rect r, int depth)
 void
 treemap_layout (const Tree * t, u32 dir, Rect area, int header, int gap, Vec<Tile> * out)
 {
+    Layout l;
+
     out->clear ();
     if (area.w < 4 || area.h < 4)
         return;
-    Layout l = {t, out, header, gap};
+    l = {t, out, header, gap};
     if (t->nodes[dir].kind == K_DIR)
         squarify (&l, dir, {area.x, area.y, area.w + gap, area.h + gap}, 0);
     else
@@ -102,7 +119,9 @@ treemap_layout (const Tree * t, u32 dir, Rect area, int header, int gap, Vec<Til
 int
 treemap_hit (const Vec<Tile> * tiles, int x, int y)
 {
-    for (size_t i = tiles->n; i-- > 0;)
+    size_t i;
+
+    for (i = tiles->n; i-- > 0;)
         if ((*tiles)[i].r.has (x, y))
             return (int) i;
     return -1;

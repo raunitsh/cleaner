@@ -42,6 +42,14 @@ swap (T & a, T & b)
     b   = t;
 }
 
+// One past the last element, to walk an array with a pointer.
+template <class T, size_t N>
+static inline T *
+array_end (T (&a)[N])
+{
+    return a + N;
+}
+
 [[noreturn]] static inline void
 die (const char * msg)
 {
@@ -58,12 +66,14 @@ struct Vec {
     void
     reserve (size_t want)
     {
+        T *    p;
+        size_t c = cap ? cap * 2 : 16;
+
         if (want <= cap)
             return;
-        size_t c = cap ? cap * 2 : 16;
         if (c < want)
             c = want;
-        T * p = (T *) realloc ((void *) d, c * sizeof (T));
+        p = (T *) realloc ((void *) d, c * sizeof (T));
         if (!p)
             die ("out of memory");
         d   = p;
@@ -114,8 +124,10 @@ template <class T, class Less>
 static void
 sift_down (T * a, size_t i, size_t n, Less less)
 {
+    size_t c;
+
     for (;;) {
-        size_t c = i * 2 + 1;
+        c = i * 2 + 1;
         if (c >= n)
             return;
         if (c + 1 < n && less (a[c], a[c + 1]))
@@ -132,25 +144,29 @@ template <class T, class Less>
 static void
 sort_range (T * a, size_t n, Less less, int depth)
 {
+    size_t i, e, m, j, left;
+    T      pivot, v;
+
     while (n > 16) {
         if (depth-- == 0) {
-            for (size_t i = n / 2; i-- > 0;)
+            for (i = n / 2; i-- > 0;)
                 sift_down (a, i, n, less);
-            for (size_t e = n - 1; e > 0; e--) {
+            for (e = n - 1; e > 0; e--) {
                 swap (a[0], a[e]);
                 sift_down (a, 0, e, less);
             }
             return;
         }
-        size_t m = n / 2;
+        m = n / 2;
         if (less (a[m], a[0]))
             swap (a[m], a[0]);
         if (less (a[n - 1], a[0]))
             swap (a[n - 1], a[0]);
         if (less (a[n - 1], a[m]))
             swap (a[n - 1], a[m]);
-        T      pivot = a[m];
-        size_t i = 0, j = n - 1;
+        pivot = a[m];
+        i     = 0;
+        j     = n - 1;
         for (;;) {
             while (less (a[i], pivot))
                 i++;
@@ -162,7 +178,7 @@ sort_range (T * a, size_t n, Less less, int depth)
             i++;
             j--;
         }
-        size_t left = j + 1;
+        left = j + 1;
         if (left < n - left) {
             sort_range (a, left, less, depth);
             a += left;
@@ -172,9 +188,9 @@ sort_range (T * a, size_t n, Less less, int depth)
             n = left;
         }
     }
-    for (size_t i = 1; i < n; i++) {
-        T      v = a[i];
-        size_t j = i;
+    for (i = 1; i < n; i++) {
+        v = a[i];
+        j = i;
         for (; j > 0 && less (v, a[j - 1]); j--)
             a[j] = a[j - 1];
         a[j] = v;
@@ -184,8 +200,10 @@ template <class T, class Less>
 static void
 sort (T * a, size_t n, Less less)
 {
-    int depth = 2;
-    for (size_t k = n; k; k >>= 1)
+    int    depth = 2;
+    size_t k;
+
+    for (k = n; k; k >>= 1)
         depth += 2;
     sort_range (a, n, less, depth);
 }

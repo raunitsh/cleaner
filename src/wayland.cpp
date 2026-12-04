@@ -114,27 +114,33 @@ str (Msg & m, const char * s)
 static void
 send (Wl * w, Msg & m)
 {
-    u32 op;
+    u32                           op;
+    struct iovec                  io;
+    struct msghdr                 h;
+    alignas (struct cmsghdr) char ctl[CMSG_SPACE (sizeof (int))];
+    struct cmsghdr *              c;
+    ssize_t                       r;
+    size_t                        off = 0;
+
     memcpy (&op, m.b + 4, 4);
     op |= (u32) m.n << 16;
     memcpy (m.b + 4, &op, 4);
-    size_t off = 0;
     while (off < m.n && !w->win.closed) {
-        struct iovec  io                                             = {m.b + off, m.n - off};
-        struct msghdr h                                              = {};
-        h.msg_iov                                                    = &io;
-        h.msg_iovlen                                                 = 1;
-        alignas (struct cmsghdr) char ctl[CMSG_SPACE (sizeof (int))] = {};
+        io           = {m.b + off, m.n - off};
+        h            = {};
+        h.msg_iov    = &io;
+        h.msg_iovlen = 1;
+        memset (ctl, 0, sizeof ctl);
         if (m.fd >= 0 && off == 0) {
-            h.msg_control      = ctl;
-            h.msg_controllen   = sizeof ctl;
-            struct cmsghdr * c = CMSG_FIRSTHDR (&h);
-            c->cmsg_level      = SOL_SOCKET;
-            c->cmsg_type       = SCM_RIGHTS;
-            c->cmsg_len        = CMSG_LEN (sizeof (int));
+            h.msg_control    = ctl;
+            h.msg_controllen = sizeof ctl;
+            c                = CMSG_FIRSTHDR (&h);
+            c->cmsg_level    = SOL_SOCKET;
+            c->cmsg_type     = SCM_RIGHTS;
+            c->cmsg_len      = CMSG_LEN (sizeof (int));
             memcpy (CMSG_DATA (c), &m.fd, sizeof (int));
         }
-        ssize_t r = sendmsg (w->sock, &h, MSG_NOSIGNAL);
+        r = sendmsg (w->sock, &h, MSG_NOSIGNAL);
         if (r < 0 && errno == EINTR)
             continue;
         if (r < 0) {
@@ -179,8 +185,10 @@ req4 (Wl * w, u32 obj, u32 op, u32 a, u32 b, u32 c, u32 d)
 static u32
 new_id (Wl * w, Obj kind)
 {
+    u32 id;
+
     if (w->free_ids.n) {
-        u32 id       = w->free_ids[--w->free_ids.n];
+        id           = w->free_ids[--w->free_ids.n];
         w->kinds[id] = kind;
         return id;
     }
@@ -195,19 +203,23 @@ make_buffer (Wl * w, int bw, int bh, u32 format, Obj kind, u32 ** px)
 {
     size_t bytes = (size_t) bw * (size_t) bh * 4;
     int    fd    = memfd_create ("cleaner", MFD_CLOEXEC);
+    void * p;
+    u32    pool, id;
+    Msg    m, b;
+
     if (fd < 0 || ftruncate (fd, (off_t) bytes) < 0)
         die ("cannot allocate window memory");
-    void * p = mmap (nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    p = mmap (nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (p == MAP_FAILED)
         die ("cannot map window memory");
-    *px      = (u32 *) p;
-    u32 pool = new_id (w, OB_SILENT);
-    Msg m    = msg (w->shm, 0);
+    *px  = (u32 *) p;
+    pool = new_id (w, OB_SILENT);
+    m    = msg (w->shm, 0);
     u (u (m, pool), (u32) bytes);
     m.fd = fd;
     send (w, m);
-    u32 id = new_id (w, kind);
-    Msg b  = msg (pool, 0);
+    id = new_id (w, kind);
+    b  = msg (pool, 0);
     u (u (u (u (u (u (b, id), 0), (u32) bw), (u32) bh), (u32) bw * 4), format);
     send (w, b);
     req (w, pool, 1);
@@ -218,21 +230,23 @@ make_buffer (Wl * w, int bw, int bh, u32 format, Obj kind, u32 ** px)
 static Buffer *
 take_buffer (Wl * w)
 {
-    for (Buffer & b : w->buf) {
-        if (b.busy)
+    Buffer * b;
+
+    for (b = w->buf; b < array_end (w->buf); b++) {
+        if (b->busy)
             continue;
-        if (b.id && (b.w != w->win.w || b.h != w->win.h)) {
-            req (w, b.id, 0);
-            munmap (b.px, b.bytes);
-            b = Buffer{};
+        if (b->id && (b->w != w->win.w || b->h != w->win.h)) {
+            req (w, b->id, 0);
+            munmap (b->px, b->bytes);
+            *b = Buffer{};
         }
-        if (!b.id) {
-            b.w     = w->win.w;
-            b.h     = w->win.h;
-            b.bytes = (size_t) b.w * (size_t) b.h * 4;
-            b.id    = make_buffer (w, b.w, b.h, 1, OB_BUFFER, &b.px);
+        if (!b->id) {
+            b->w     = w->win.w;
+            b->h     = w->win.h;
+            b->bytes = (size_t) b->w * (size_t) b->h * 4;
+            b->id    = make_buffer (w, b->w, b->h, 1, OB_BUFFER, &b->px);
         }
-        return &b;
+        return b;
     }
     return nullptr;
 }
@@ -240,11 +254,13 @@ take_buffer (Wl * w)
 static bool
 wl_ready (Window * win)
 {
-    Wl * w = (Wl *) win;
+    Wl *     w = (Wl *) win;
+    Buffer * b;
+
     if (!w->configured || w->frame_pending)
         return false;
-    for (Buffer & b : w->buf)
-        if (!b.busy)
+    for (b = w->buf; b < array_end (w->buf); b++)
+        if (!b->busy)
             return true;
     return false;
 }
@@ -252,10 +268,12 @@ wl_ready (Window * win)
 static void
 wl_present (Window * win, const Canvas * c)
 {
-    Wl * w = (Wl *) win;
+    Wl *     w = (Wl *) win;
+    Buffer * b;
+
     if (c->w != win->w || c->h != win->h)
         return;
-    Buffer * b = take_buffer (w);
+    b = take_buffer (w);
     if (!b)
         return;
     memcpy (b->px, c->px, b->bytes);
@@ -279,26 +297,28 @@ wl_present (Window * win, const Canvas * c)
 static void
 apply_cursor (Wl * w)
 {
+    u32 *            px;
+    int              i;
+    static const u32 shape[CUR_COUNT] = {1, 4, 9, 26, 27};
+    Canvas           c                = {};
+    const float      big[7][2]        = {{1, 1}, {1, 19}, {5.5f, 15}, {14, 14}};
+    const float      small[7][2]      = {{2.5f, 4.5f}, {2.5f, 15.8f}, {5.2f, 13.3f}, {10.5f, 12.6f}};
+
     if (!w->pointer || !w->enter_serial)
         return;
     if (w->shape_dev) {
-        static const u32 shape[CUR_COUNT] = {1, 4, 9, 26, 27};
         req2 (w, w->shape_dev, 1, w->enter_serial, shape[w->cursor]);
         return;
     }
     if (!w->cursor_surface) {        // no themed cursors: draw one arrow ourselves
-        u32 * px;
         w->cursor_buffer = make_buffer (w, 24, 24, 0, OB_SILENT, &px);
-        Canvas c         = {};
         canvas_resize (&c, 24, 24);
-        const float big[7][2]   = {{1, 1}, {1, 19}, {5.5f, 15}, {14, 14}};
-        const float small[7][2] = {{2.5f, 4.5f}, {2.5f, 15.8f}, {5.2f, 13.3f}, {10.5f, 12.6f}};
         poly (&c, big, 4, 0xffffff);
-        for (int i = 0; i < 24 * 24; i++)
+        for (i = 0; i < 24 * 24; i++)
             px[i] = (c.px[i] & 0xff) * 0x01010101u;        // premultiplied white
         memset (c.px, 0, 24 * 24 * 4);
         poly (&c, small, 4, 0xffffff);
-        for (int i = 0; i < 24 * 24; i++)
+        for (i = 0; i < 24 * 24; i++)
             px[i] = (px[i] & 0xff000000) | mix (px[i] & 0xffffff, 0x101010, (int) (c.px[i] & 0xff));
         free (c.px);
         munmap (px, 24 * 24 * 4);
@@ -326,14 +346,22 @@ wl_set_cursor (Window * win, Cursor c)
 static void
 key_event (Wl * w, u32 code)
 {
+    u32         g, lv, base, sym, ch, k;
+    const u32 * s;
+    bool        shift, caps, altgr;
+    Event       e = {};
+
     if (code > 255)
         return;
-    u32         g     = w->group < 4 && (w->syms[code][w->group][0]) ? w->group : 0;
-    const u32 * s     = w->syms[code][g];
-    bool        shift = w->mods & 1, caps = w->mods & 2, altgr = w->mods & 0x80;
-    u32         lv   = altgr ? 2 : 0;
-    u32         base = s[0], sym = s[lv + (shift ? 1 : 0)];
-    u32         ch = keysym_char (s[0]);
+    g     = w->group < 4 && (w->syms[code][w->group][0]) ? w->group : 0;
+    s     = w->syms[code][g];
+    shift = w->mods & 1;
+    caps  = w->mods & 2;
+    altgr = w->mods & 0x80;
+    lv    = altgr ? 2 : 0;
+    base  = s[0];
+    sym   = s[lv + (shift ? 1 : 0)];
+    ch    = keysym_char (s[0]);
     if (caps && !altgr && keysym_char (s[1]) != ch && ch != 0 && (lower ((char) ch) >= 'a' && lower ((char) ch) <= 'z') && ch < 128)
         sym = s[shift ? 0 : 1];
     if (!sym)
@@ -344,13 +372,12 @@ key_event (Wl * w, u32 code)
         base = sym = s[1];        // Num Lock
     if (!base)
         return;
-    Event e = {};
-    e.type  = EV_KEY;
-    e.mods  = mods_from (w->mods);
+    e.type = EV_KEY;
+    e.mods = mods_from (w->mods);
     // On a layout without Latin letters, shortcuts use another group's letter.
     e.key = base;
     if (e.mods & MOD_CTRL)
-        for (u32 k = 0; k < 4 && !(e.key < 128 && e.key); k++)
+        for (k = 0; k < 4 && !(e.key < 128 && e.key); k++)
             if (w->syms[code][k][0])
                 e.key = w->syms[code][k][0];
     e.text = e.mods & (MOD_CTRL | MOD_ALT) ? 0 : keysym_char (sym);
@@ -378,12 +405,13 @@ resized (Wl * w)
     int   s  = w->viewport ? w->scale120 : w->int_scale * 120;
     int   nw = (w->lw * s + 60) / 120, nh = (w->lh * s + 60) / 120;
     float sc = (float) s / 120;
+    Event e  = {};
+
     if (nw == w->win.w && nh == w->win.h && sc == w->win.scale)
         return;
     w->win.w     = nw;
     w->win.h     = nh;
     w->win.scale = sc;
-    Event e      = {};
     e.type       = EV_RESIZE;
     w->win.events.push (e);
 }
@@ -391,10 +419,12 @@ resized (Wl * w)
 static void
 flush_axis (Wl * w)
 {
+    float px;
+
     if (w->axis == 0 && w->axis120 == 0)
         return;
-    float px = w->axis120 != 0 ? w->axis120 / 120 * 60 : w->axis_wheel ? w->axis * 4 :
-                                                                         w->axis;
+    px = w->axis120 != 0 ? w->axis120 / 120 * 60 : w->axis_wheel ? w->axis * 4 :
+                                                                   w->axis;
     pointer_event (w, EV_WHEEL, 0, px);
     w->axis = w->axis120 = 0;
     w->axis_wheel        = false;
@@ -413,9 +443,11 @@ bind (Wl * w, u32 name, const char * iface, u32 ver, Obj kind)
 static int
 take_fd (Wl * w)
 {
+    int fd;
+
     if (!w->nfds)
         return -1;
-    int fd = w->fds[0];
+    fd = w->fds[0];
     w->nfds--;
     memmove (w->fds, w->fds + 1, (size_t) w->nfds * sizeof (int));
     return fd;
@@ -424,10 +456,28 @@ take_fd (Wl * w)
 static void
 on_message (Wl * w, u32 obj, u32 op, const u8 * b, size_t n)
 {
-    u32 a[8] = {};
+    u32           a[8] = {};
+    Obj           kind;
+    const char *  iface;
+    u32           ver, st, btn, code;
+    Buffer *      bf;
+    size_t        i, before, len, off;
+    int           fd;
+    char *        m, *text;
+    ssize_t       r;
+    struct pollfd pf;
+    Event         e  = {};        // every acknowledged configure needs a commit
+    auto          is = [&] (const char * s) {
+        return !strcmp (iface, s);
+    };
+    auto at = [&] (u32 fx, u32 fy) {
+        w->mx = (int) ((float) (i32) fx / 256 * w->win.scale);
+        w->my = (int) ((float) (i32) fy / 256 * w->win.scale);
+    };
+
     memcpy (a, b, min (n, sizeof a));
     // Events on ids the server made (clipboard offers) are of no interest.
-    Obj kind = obj < w->kinds.n ? (Obj) w->kinds[obj] : OB_NONE;
+    kind = obj < w->kinds.n ? (Obj) w->kinds[obj] : OB_NONE;
     switch (kind) {
         case OB_DISPLAY:
             if (op == 0) {
@@ -441,14 +491,10 @@ on_message (Wl * w, u32 obj, u32 op, const u8 * b, size_t n)
         case OB_REGISTRY: {
             if (op != 0 || n < 12 || a[1] == 0 || a[1] > n - 12)
                 break;
-            const char * iface = (const char *) b + 8;
+            iface = (const char *) b + 8;
             if (iface[a[1] - 1])
                 break;
-            u32 ver;
             memcpy (&ver, b + 8 + ((a[1] + 3) & ~3u), 4);
-            auto is = [&] (const char * s) {
-                return !strcmp (iface, s);
-            };
             if (is ("wl_compositor"))
                 w->compositor = bind (w, a[0], iface, w->compositor_ver = min (ver, 6u), OB_SILENT);
             else if (is ("wl_shm"))
@@ -476,9 +522,9 @@ on_message (Wl * w, u32 obj, u32 op, const u8 * b, size_t n)
             w->frame_pending = false;
             break;
         case OB_BUFFER:
-            for (Buffer & bf : w->buf)
-                if (bf.id == obj)
-                    bf.busy = false;
+            for (bf = w->buf; bf < array_end (w->buf); bf++)
+                if (bf->id == obj)
+                    bf->busy = false;
             break;
         case OB_SURFACE:
             if (op == 2 && a[0] >= 1 && a[0] <= 8 && !w->viewport) {
@@ -503,8 +549,7 @@ on_message (Wl * w, u32 obj, u32 op, const u8 * b, size_t n)
                 w->next_w    = (int) a[0];
                 w->next_h    = (int) a[1];
                 w->maximized = false;
-                for (size_t i = 12; i + 4 <= n; i += 4) {
-                    u32 st;
+                for (i = 12; i + 4 <= n; i += 4) {
                     memcpy (&st, b + i, 4);
                     if (st == 1)
                         w->maximized = true;
@@ -520,8 +565,7 @@ on_message (Wl * w, u32 obj, u32 op, const u8 * b, size_t n)
                     w->lw = min (w->next_w, 16384), w->lh = min (w->next_h, 16384);
                 w->configured = true;
                 resized (w);
-                Event e = {};        // every acknowledged configure needs a commit
-                e.type  = EV_RESIZE;
+                e.type = EV_RESIZE;
                 w->win.events.push (e);
             }
             break;
@@ -546,10 +590,6 @@ on_message (Wl * w, u32 obj, u32 op, const u8 * b, size_t n)
             }
             break;
         case OB_POINTER: {
-            auto at = [&] (u32 fx, u32 fy) {
-                w->mx = (int) ((float) (i32) fx / 256 * w->win.scale);
-                w->my = (int) ((float) (i32) fy / 256 * w->win.scale);
-            };
             if (op == 0) {
                 w->enter_serial = a[0];
                 at (a[2], a[3]);
@@ -562,7 +602,7 @@ on_message (Wl * w, u32 obj, u32 op, const u8 * b, size_t n)
                 pointer_event (w, EV_MOVE);
             } else if (op == 3) {
                 w->serial = a[0];
-                u32 btn   = a[2] == 0x110 ? 1 : a[2] == 0x111 ? 3 :
+                btn       = a[2] == 0x110 ? 1 : a[2] == 0x111 ? 3 :
                                             a[2] == 0x112     ? 2 :
                                                                 0;
                 if (btn)
@@ -582,13 +622,13 @@ on_message (Wl * w, u32 obj, u32 op, const u8 * b, size_t n)
         }
         case OB_KEYBOARD:
             if (op == 0) {
-                int fd = take_fd (w);
+                fd = take_fd (w);
                 if (fd < 0)
                     break;
                 if (a[0] == 1 && a[1] > 1 && a[1] < (16u << 20)) {
-                    char * m = (char *) mmap (nullptr, a[1], PROT_READ, MAP_PRIVATE, fd, 0);
+                    m = (char *) mmap (nullptr, a[1], PROT_READ, MAP_PRIVATE, fd, 0);
                     if (m != MAP_FAILED) {
-                        char * text = (char *) malloc (a[1] + 1);
+                        text = (char *) malloc (a[1] + 1);
                         if (!text)
                             die ("out of memory");
                         memcpy (text, m, a[1]);
@@ -604,9 +644,9 @@ on_message (Wl * w, u32 obj, u32 op, const u8 * b, size_t n)
                 w->mods    = 0;
             } else if (op == 3) {
                 w->serial = a[0];
-                u32 code  = a[2] + 8;
+                code      = a[2] + 8;
                 if (a[3]) {
-                    size_t before = w->win.events.n;
+                    before = w->win.events.n;
                     key_event (w, code);
                     if (w->win.events.n > before && w->rep_rate > 0) {
                         w->rep_key = code;
@@ -629,18 +669,19 @@ on_message (Wl * w, u32 obj, u32 op, const u8 * b, size_t n)
             break;
         case OB_DATA_SOURCE:
             if (op == 1) {
-                int fd = take_fd (w);
+                fd = take_fd (w);
                 if (fd < 0)
                     break;
-                size_t len = w->clip && obj == w->source ? strlen (w->clip) : 0, off = 0;
+                len = w->clip && obj == w->source ? strlen (w->clip) : 0;
+                off = 0;
                 fcntl (fd, F_SETFL, O_NONBLOCK);
                 while (off < len) {
-                    ssize_t r = write (fd, w->clip + off, len - off);
+                    r = write (fd, w->clip + off, len - off);
                     if (r > 0) {
                         off += (size_t) r;
                         continue;
                     }
-                    struct pollfd pf = {fd, POLLOUT, 0};
+                    pf = {fd, POLLOUT, 0};
                     if (r < 0 && errno == EAGAIN && poll (&pf, 1, 200) > 0)
                         continue;
                     break;
@@ -660,15 +701,23 @@ on_message (Wl * w, u32 obj, u32 op, const u8 * b, size_t n)
 static void
 pump (Wl * w, bool block)
 {
+    struct iovec                  io;
+    alignas (struct cmsghdr) char ctl[CMSG_SPACE (sizeof (int) * 28)];
+    struct msghdr                 h;
+    ssize_t                       r;
+    struct cmsghdr *              c;
+    size_t                        k, i, at, len;
+    int                           fd;
+    u32                           hd[2];
+
     while (!w->win.closed) {
-        struct iovec                  io = {w->in + w->in_n, sizeof w->in - w->in_n};
-        alignas (struct cmsghdr) char ctl[CMSG_SPACE (sizeof (int) * 28)];
-        struct msghdr                 h = {};
-        h.msg_iov                       = &io;
-        h.msg_iovlen                    = 1;
-        h.msg_control                   = ctl;
-        h.msg_controllen                = sizeof ctl;
-        ssize_t r                       = recvmsg (w->sock, &h, MSG_CMSG_CLOEXEC | (block ? 0 : MSG_DONTWAIT));
+        io               = {w->in + w->in_n, sizeof w->in - w->in_n};
+        h                = {};
+        h.msg_iov        = &io;
+        h.msg_iovlen     = 1;
+        h.msg_control    = ctl;
+        h.msg_controllen = sizeof ctl;
+        r                = recvmsg (w->sock, &h, MSG_CMSG_CLOEXEC | (block ? 0 : MSG_DONTWAIT));
         if (r < 0 && errno == EINTR)
             continue;
         if (r < 0 && errno == EAGAIN)
@@ -677,12 +726,11 @@ pump (Wl * w, bool block)
             w->win.closed = true;
             return;
         }
-        for (struct cmsghdr * c = CMSG_FIRSTHDR (&h); c; c = CMSG_NXTHDR (&h, c)) {
+        for (c = CMSG_FIRSTHDR (&h); c; c = CMSG_NXTHDR (&h, c)) {
             if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS)
                 continue;
-            size_t k = (c->cmsg_len - CMSG_LEN (0)) / sizeof (int);
-            for (size_t i = 0; i < k; i++) {
-                int fd;
+            k = (c->cmsg_len - CMSG_LEN (0)) / sizeof (int);
+            for (i = 0; i < k; i++) {
                 memcpy (&fd, CMSG_DATA (c) + i * sizeof (int), sizeof (int));
                 if (w->nfds < 64)
                     w->fds[w->nfds++] = fd;
@@ -691,11 +739,10 @@ pump (Wl * w, bool block)
             }
         }
         w->in_n += (size_t) r;
-        size_t at = 0;
+        at = 0;
         while (w->in_n - at >= 8) {
-            u32 hd[2];
             memcpy (hd, w->in + at, 8);
-            size_t len = hd[1] >> 16;
+            len = hd[1] >> 16;
             if (len < 8 || (len & 3)) {
                 w->win.closed = true;
                 return;
@@ -716,8 +763,10 @@ static void
 wl_dispatch (Window * win)
 {
     Wl * w = (Wl *) win;
+    u64  now;
+
     pump (w, false);
-    u64 now = now_ns ();
+    now = now_ns ();
     if (w->rep_key && w->rep_rate > 0 && now >= w->rep_at) {
         key_event (w, w->rep_key);
         w->rep_at = max<u64> (w->rep_at + 1000000000ull / (u64) w->rep_rate, now);
@@ -728,9 +777,11 @@ static int
 wl_timeout (Window * win)
 {
     Wl * w = (Wl *) win;
+    u64  now;
+
     if (!w->rep_key || w->rep_rate <= 0)
         return -1;
-    u64 now = now_ns ();
+    now = now_ns ();
     return w->rep_at <= now ? 0 : (int) ((w->rep_at - now) / 1000000) + 1;
 }
 
@@ -749,17 +800,20 @@ roundtrip (Wl * w)
 static void
 wl_copy (Window * win, const char * text)
 {
-    Wl * w = (Wl *) win;
+    Wl *                      w = (Wl *) win;
+    const char * const *      t;
+    Msg                       m;
+    static const char * const mime[] = {"text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"};
+
     if (!w->data_dev || !w->serial)
         return;
     free (w->clip);
     w->clip   = strdup (text);
     w->source = new_id (w, OB_DATA_SOURCE);
     req1 (w, w->data_mgr, 0, w->source);
-    static const char * const mime[] = {"text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"};
-    for (const char * t : mime) {
-        Msg m = msg (w->source, 0);
-        send (w, str (m, t));
+    for (t = mime; t < array_end (mime); t++) {
+        m = msg (w->source, 0);
+        send (w, str (m, *t));
     }
     req2 (w, w->data_dev, 1, w->source, w->serial);
 }
@@ -790,22 +844,27 @@ wl_maximize (Window * win)
 Window *
 wayland_open (const char * title, int width, int height)
 {
-    const char *name = getenv ("WAYLAND_DISPLAY"), *run = getenv ("XDG_RUNTIME_DIR");
+    const char *       name = getenv ("WAYLAND_DISPLAY"), *run = getenv ("XDG_RUNTIME_DIR");
+    int                n, s;
+    Wl *               w;
+    Msg                t, a;
+    u32                d;
+    struct sockaddr_un sa = {};
+
     if (!name || !*name || (name[0] != '/' && !run))
         return nullptr;
-    struct sockaddr_un sa = {};
-    sa.sun_family         = AF_UNIX;
-    int n                 = name[0] == '/' ? snprintf (sa.sun_path, sizeof sa.sun_path, "%s", name) : snprintf (sa.sun_path, sizeof sa.sun_path, "%s/%s", run, name);
+    sa.sun_family = AF_UNIX;
+    n             = name[0] == '/' ? snprintf (sa.sun_path, sizeof sa.sun_path, "%s", name) : snprintf (sa.sun_path, sizeof sa.sun_path, "%s/%s", run, name);
     if (n >= (int) sizeof sa.sun_path)
         return nullptr;
-    int s = socket (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    s = socket (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (s < 0)
         return nullptr;
     if (connect (s, (struct sockaddr *) &sa, sizeof sa) < 0) {
         close (s);
         return nullptr;
     }
-    Wl * w = (Wl *) calloc (1, sizeof (Wl));
+    w = (Wl *) calloc (1, sizeof (Wl));
     if (!w)
         die ("out of memory");
     w->sock = s;
@@ -841,13 +900,13 @@ wayland_open (const char * title, int width, int height)
     req2 (w, w->wm, 2, w->xdg_surface, w->surface);
     w->toplevel = new_id (w, OB_TOPLEVEL);
     req1 (w, w->xdg_surface, 1, w->toplevel);
-    Msg t = msg (w->toplevel, 2);
+    t = msg (w->toplevel, 2);
     send (w, str (t, title));
-    Msg a = msg (w->toplevel, 3);
+    a = msg (w->toplevel, 3);
     send (w, str (a, "cleaner"));
     req2 (w, w->toplevel, 8, 720, 480);
     if (w->deco_mgr) {
-        u32 d = new_id (w, OB_DECORATION);
+        d = new_id (w, OB_DECORATION);
         req2 (w, w->deco_mgr, 1, d, w->toplevel);
         req1 (w, d, 1, 2);
     }

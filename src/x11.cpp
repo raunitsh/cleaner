@@ -44,8 +44,10 @@ static void
 x_write (X * x, const void * p, size_t n)
 {
     const u8 * b = (const u8 *) p;
+    ssize_t    r;
+
     while (n && !x->win.closed) {
-        ssize_t r = send (x->sock, b, n, MSG_NOSIGNAL);
+        r = send (x->sock, b, n, MSG_NOSIGNAL);
         if (r < 0 && errno == EINTR)
             continue;
         if (r < 0) {
@@ -121,11 +123,15 @@ g32 (const u8 * p)
 static void
 set_property (X * x, u32 win, u32 prop, u32 type, u32 format, const void * d, size_t count)
 {
-    size_t bytes = count * format / 8;
-    bytes        = min (bytes, (size_t) x->max_req - 64);
-    u8  h[24]    = {18, 0};
-    u16 len      = (u16) (6 + (bytes + 3) / 4);
-    u32 c        = (u32) (bytes * 8 / format);
+    size_t          bytes = count * format / 8;
+    u16             len;
+    u32             c;
+    u8              h[24]   = {18, 0};
+    static const u8 zero[4] = {};
+
+    bytes = min (bytes, (size_t) x->max_req - 64);
+    len   = (u16) (6 + (bytes + 3) / 4);
+    c     = (u32) (bytes * 8 / format);
     memcpy (h + 2, &len, 2);
     memcpy (h + 4, &win, 4);
     memcpy (h + 8, &prop, 4);
@@ -134,7 +140,6 @@ set_property (X * x, u32 win, u32 prop, u32 type, u32 format, const void * d, si
     memcpy (h + 20, &c, 4);
     x_write (x, h, 24);
     x_write (x, d, bytes);
-    static const u8 zero[4] = {};
     x_write (x, zero, (4 - (bytes & 3)) & 3);
     x->seq++;
 }
@@ -142,22 +147,32 @@ set_property (X * x, u32 win, u32 prop, u32 type, u32 format, const void * d, si
 static void
 selection_request (X * x, const u8 * e)
 {
-    u32 time = g32 (e + 4), who = g32 (e + 12), sel = g32 (e + 16), target = g32 (e + 20), prop = g32 (e + 24);
+    u32  time = g32 (e + 4), who = g32 (e + 12), sel = g32 (e + 16), target = g32 (e + 20), prop = g32 (e + 24);
+    bool ok;
+    u32  list[3], v[5];
+    Req  r;
+    u8   n[32] = {31};
+
     if (!prop)
         prop = target;
-    bool ok = x->clip != nullptr;
+    ok = x->clip != nullptr;
     if (ok && target == x->targets) {
-        u32 list[3] = {x->targets, x->utf8, A_STRING};
+        list[0] = x->targets;
+        list[1] = x->utf8;
+        list[2] = A_STRING;
         set_property (x, who, prop, A_ATOM, 32, list, 3);
     } else if (ok && (target == x->utf8 || target == A_STRING)) {
         set_property (x, who, prop, target, 8, x->clip, strlen (x->clip));
     } else {
         ok = false;
     }
-    Req r = rq (25);
+    r = rq (25);
     p32 (p32 (r, who), 0);
-    u8  n[32] = {31};
-    u32 v[5]  = {time, who, sel, target, ok ? prop : 0};
+    v[0] = time;
+    v[1] = who;
+    v[2] = sel;
+    v[3] = target;
+    v[4] = ok ? prop : 0;
     memcpy (n + 4, v, 20);
     pbytes (r, n, 32);
     x_send (x, r);
@@ -178,30 +193,37 @@ load_keys (X * x)
 static void
 on_key (X * x, const u8 * e)
 {
-    u32 code = e[1], st = g16 (e + 28);
-    if (!x->syms || code < x->min_code || code > x->max_code)
-        return;
-    const u32 * s  = x->syms + (code - x->min_code) * x->per_code;
+    u32         code = e[1], st = g16 (e + 28);
+    const u32 * s;
+    u32         g, base, up, sym;
+    bool        shift, caps, altgr, letter;
+    Event       ev = {};
     auto        at = [&] (u32 i) {
         return i < x->per_code ? s[i] : 0;
     };
-    u32  g     = (st >> 13 & 3) == 1 && at (2) ? 2 : 0;
-    bool shift = st & 1, caps = st & 2, altgr = st & 0x80;
-    u32  base = at (g), up = at (g + 1);
+
+    if (!x->syms || code < x->min_code || code > x->max_code)
+        return;
+    s     = x->syms + (code - x->min_code) * x->per_code;
+    g     = (st >> 13 & 3) == 1 && at (2) ? 2 : 0;
+    shift = st & 1;
+    caps  = st & 2;
+    altgr = st & 0x80;
+    base  = at (g);
+    up    = at (g + 1);
     if (!up && base >= 'a' && base <= 'z')
         up = base - 32;
-    bool letter = base != up && keysym_char (base) && ((base >= 'a' && base <= 'z') || (base >= 0xe0 && base <= 0xfe));
-    u32  sym    = (shift != (caps && letter)) && up ? up : base;
+    letter = base != up && keysym_char (base) && ((base >= 'a' && base <= 'z') || (base >= 0xe0 && base <= 0xfe));
+    sym    = (shift != (caps && letter)) && up ? up : base;
     // Servers with XKB put levels three and four of group one after group two.
     if (altgr && at (4))
         sym = shift && at (5) ? at (5) : at (4);
     if (!base)
         return;
-    base     = keypad (base);
-    Event ev = {};
-    ev.type  = EV_KEY;
-    ev.key   = base;
-    ev.mods  = mods_from (st);
+    base    = keypad (base);
+    ev.type = EV_KEY;
+    ev.key  = base;
+    ev.mods = mods_from (st);
     if ((st & 0x10) && up >= 0xffaa && up <= 0xffb9)
         ev.key = sym = up;        // Num Lock
     if ((ev.mods & MOD_CTRL) && base > 127 && base < 0xff00 && at (0) < 128)
@@ -213,14 +235,19 @@ on_key (X * x, const u8 * e)
 static void
 on_packet (X * x, const u8 * e, size_t n)
 {
-    u8 type = e[0] & 0x7f;
+    u8    type = e[0] & 0x7f;
+    u16   seq;
+    u32   st;
+    int   w, h;
+    Event ev = {};
+
     if (type == 0) {        // error; none of ours are fatal
         if (x->waiting && g16 (e + 2) == x->want_seq)
             x->waiting = false;
         return;
     }
     if (type == 1) {
-        u16 seq = g16 (e + 2);
+        seq = g16 (e + 2);
         if (x->in_flight && seq == x->frame_seq)
             x->in_flight = false;
         if (x->waiting && seq == x->want_seq) {
@@ -234,11 +261,10 @@ on_packet (X * x, const u8 * e, size_t n)
         }
         return;
     }
-    Event ev = {};
-    ev.x     = (i16) g16 (e + 24);
-    ev.y     = (i16) g16 (e + 26);
-    u32 st   = g16 (e + 28);
-    ev.mods  = mods_from (st);
+    ev.x    = (i16) g16 (e + 24);
+    ev.y    = (i16) g16 (e + 26);
+    st      = g16 (e + 28);
+    ev.mods = mods_from (st);
     if (type == 2) {
         x->last_time = g32 (e + 4);
         on_key (x, e);
@@ -267,7 +293,8 @@ on_packet (X * x, const u8 * e, size_t n)
         ev.type       = EV_RESIZE;
         x->win.events.push (ev);
     } else if (type == 22 && g32 (e + 8) == x->window) {
-        int w = g16 (e + 20), h = g16 (e + 22);
+        w = g16 (e + 20);
+        h = g16 (e + 22);
         if (w != x->win.w || h != x->win.h) {
             x->win.w = max (w, 1);
             x->win.h = max (h, 1);
@@ -289,6 +316,10 @@ on_packet (X * x, const u8 * e, size_t n)
 static void
 x_pump (X * x, bool block)
 {
+    ssize_t    r;
+    size_t     at, len;
+    const u8 * e;
+
     while (!x->win.closed) {
         if (x->in_cap - x->in_n < 65536) {
             x->in_cap = max (x->in_cap * 2, (size_t) 1 << 18);
@@ -296,7 +327,7 @@ x_pump (X * x, bool block)
             if (!x->in)
                 die ("out of memory");
         }
-        ssize_t r = recv (x->sock, x->in + x->in_n, x->in_cap - x->in_n, block ? 0 : MSG_DONTWAIT);
+        r = recv (x->sock, x->in + x->in_n, x->in_cap - x->in_n, block ? 0 : MSG_DONTWAIT);
         if (r < 0 && errno == EINTR)
             continue;
         if (r < 0 && errno == EAGAIN)
@@ -306,10 +337,10 @@ x_pump (X * x, bool block)
             return;
         }
         x->in_n += (size_t) r;
-        size_t at = 0;
+        at = 0;
         while (x->in_n - at >= 32) {
-            const u8 * e   = x->in + at;
-            size_t     len = 32;
+            e   = x->in + at;
+            len = 32;
             if (e[0] == 1 || (e[0] & 0x7f) == 35)
                 len += (size_t) g32 (e + 4) * 4;
             if (x->in_n - at < len)
@@ -339,9 +370,11 @@ x_reply (X * x, Req & r)
 static u32
 intern (X * x, const char * name)
 {
-    Req r = rq (16);
+    Req        r = rq (16);
+    const u8 * b;
+
     p16 (p16 (r, (u32) strlen (name)), 0);
-    const u8 * b = x_reply (x, pbytes (r, name, strlen (name)));
+    b = x_reply (x, pbytes (r, name, strlen (name)));
     return b ? g32 (b + 8) : 0;
 }
 
@@ -349,12 +382,15 @@ static void
 take_keys (X * x)
 {
     const u8 * b = x->reply;
+    size_t     bytes, need;
+
     if (!b || !b[1])
         return;
     free (x->syms);
-    x->per_code  = b[1];
-    size_t bytes = (size_t) g32 (b + 4) * 4, need = (size_t) (x->max_code - x->min_code + 1) * x->per_code * 4;
-    x->syms = (u32 *) calloc (1, need);
+    x->per_code = b[1];
+    bytes       = (size_t) g32 (b + 4) * 4;
+    need        = (size_t) (x->max_code - x->min_code + 1) * x->per_code * 4;
+    x->syms     = (u32 *) calloc (1, need);
     if (!x->syms)
         die ("out of memory");
     memcpy (x->syms, b + 32, min (bytes, need));
@@ -379,32 +415,37 @@ x_ready (Window * win)
 static void
 x_present (Window * win, const Canvas * c)
 {
-    X * x = (X *) win;
+    X *    x = (X *) win;
+    size_t row, bytes;
+    int    most, y, end;
+    Req    r, sync;
+    u16    len;
+
     if (x->sent.w != c->w || x->sent.h != c->h) {
         canvas_resize (&x->sent, c->w, c->h);
         x->redraw_all = true;
     }
-    size_t row  = (size_t) c->w * 4;
-    int    most = max (1, (int) ((x->max_req - 24) / row));
-    for (int y = 0; y < c->h;) {
+    row  = (size_t) c->w * 4;
+    most = max (1, (int) ((x->max_req - 24) / row));
+    for (y = 0; y < c->h;) {
         // Only rows that changed travel over the socket.
         if (!x->redraw_all && !memcmp (c->px + (size_t) y * (size_t) c->w, x->sent.px + (size_t) y * (size_t) c->w, row)) {
             y++;
             continue;
         }
-        int end = y + 1;
+        end = y + 1;
         while (end < c->h && end - y < most &&
                (x->redraw_all || memcmp (c->px + (size_t) end * (size_t) c->w, x->sent.px + (size_t) end * (size_t) c->w, row)))
             end++;
-        Req r = rq (72, 2);
+        r = rq (72, 2);
         p32 (p32 (r, x->window), x->gc);
         p16 (p16 (r, (u32) c->w), (u32) (end - y));
         p16 (p16 (r, 0), (u32) y);
         r.b[r.n++] = 0;
         r.b[r.n++] = 24;
         p16 (r, 0);
-        size_t bytes = row * (size_t) (end - y);
-        u16    len   = (u16) ((r.n + bytes) / 4);
+        bytes = row * (size_t) (end - y);
+        len   = (u16) ((r.n + bytes) / 4);
         memcpy (r.b + 2, &len, 2);
         x_write (x, r.b, r.n);
         x_write (x, c->px + (size_t) y * (size_t) c->w, bytes);
@@ -413,7 +454,7 @@ x_present (Window * win, const Canvas * c)
     }
     memcpy (x->sent.px, c->px, row * (size_t) c->h);
     x->redraw_all = false;
-    Req sync      = rq (43);        // the reply says the server has caught up
+    sync          = rq (43);        // the reply says the server has caught up
     x->frame_seq  = x_send (x, sync);
     x->in_flight  = true;
 }
@@ -422,10 +463,12 @@ static void
 x_set_cursor (Window * win, Cursor c)
 {
     X * x = (X *) win;
+    Req r;
+
     if (x->cursor == c)
         return;
     x->cursor = c;
-    Req r     = rq (2);
+    r         = rq (2);
     x_send (x, p32 (p32 (p32 (r, x->window), 0x4000), x->cursors[c]));
 }
 
@@ -433,9 +476,11 @@ static void
 x_copy (Window * win, const char * text)
 {
     X * x = (X *) win;
+    Req r;
+
     free (x->clip);
     x->clip = strdup (text);
-    Req r   = rq (22);
+    r       = rq (22);
     x_send (x, p32 (p32 (p32 (r, x->window), x->clipboard), x->last_time));
 }
 static void
@@ -452,26 +497,30 @@ find_cookie (const char * display_no, u8 * out, size_t cap)
 {
     char         path[4096];
     const char * p = getenv ("XAUTHORITY");
+    FILE *       f;
+    u8           h[2], field[4][1024];
+    u32          family;
+    size_t       len[4];
+    bool         ok;
+    int          i, score;
+    char         host[256]  = {};
+    size_t       best       = 0;
+    int          best_score = -1;
+
     if (p && *p)
         snprintf (path, sizeof path, "%s", p);
     else
         snprintf (path, sizeof path, "%s/.Xauthority", getenv ("HOME") ? getenv ("HOME") : "");
-    FILE * f = fopen (path, "rbe");
+    f = fopen (path, "rbe");
     if (!f)
         return 0;
-    char host[256] = {};
     gethostname (host, sizeof host - 1);
-    size_t best       = 0;
-    int    best_score = -1;
     for (;;) {
-        u8 h[2];
         if (fread (h, 1, 2, f) != 2)
             break;
-        u32    family = (u32) h[0] << 8 | h[1];
-        u8     field[4][1024];
-        size_t len[4];
-        bool   ok = true;
-        for (int i = 0; i < 4 && ok; i++) {
+        family = (u32) h[0] << 8 | h[1];
+        ok     = true;
+        for (i = 0; i < 4 && ok; i++) {
             ok     = fread (h, 1, 2, f) == 2;
             len[i] = (size_t) h[0] << 8 | h[1];
             ok     = ok && len[i] < sizeof field[i] && fread (field[i], 1, len[i], f) == len[i];
@@ -484,8 +533,8 @@ find_cookie (const char * display_no, u8 * out, size_t cap)
             continue;
         if (strcmp ((char *) field[2], "MIT-MAGIC-COOKIE-1") != 0 || len[3] > cap)
             continue;
-        int score = family == 256 && !strcmp ((char *) field[0], host) ? 2 : family == 65535 ? 1 :
-                                                                                               0;
+        score = family == 256 && !strcmp ((char *) field[0], host) ? 2 : family == 65535 ? 1 :
+                                                                                           0;
         if (score > best_score) {
             best_score = score;
             best       = len[3];
@@ -499,8 +548,10 @@ find_cookie (const char * display_no, u8 * out, size_t cap)
 static bool
 read_all (int fd, u8 * b, size_t n)
 {
+    ssize_t r;
+
     while (n) {
-        ssize_t r = recv (fd, b, n, 0);
+        r = recv (fd, b, n, 0);
         if (r < 0 && errno == EINTR)
             continue;
         if (r <= 0)
@@ -514,44 +565,58 @@ read_all (int fd, u8 * b, size_t n)
 Window *
 x11_open (const char * title, int width, int height)
 {
-    const char * d = getenv ("DISPLAY");
+    const char *       d = getenv ("DISPLAY");
+    const char *       colon, *dpi;
+    int                s, sw, sh, i;
+    u8                 cookie[64], head[8];
+    size_t             clen, sn, fo, so, fmt_at;
+    u16                a, b;
+    u8 *               su;
+    X *                x;
+    u32                vendor, formats, font;
+    Req                gp, cw, gc, of, cg, mp;
+    const u8 *         rm;
+    char               no[16]              = {};
+    struct sockaddr_un sa                  = {};
+    static const char  auth[]              = "MIT-MAGIC-COOKIE-1";
+    u8                 hello[12 + 20 + 64] = {'l', 0, 11, 0, 0, 0};
+    size_t             hn                  = 12;
+    bool               fmt_ok              = false;
+    u32                hints[18]           = {0x10};        // a minimum size is given
+    static const u16   glyph[CUR_COUNT]    = {68, 60, 152, 108, 116};
+    Event              e                   = {};
+
     if (!d)
         return nullptr;
-    const char * colon = strrchr (d, ':');
+    colon = strrchr (d, ':');
     if (!colon || (colon != d && strncmp (d, "unix:", 5) != 0))
         return nullptr;        // local displays only
-    char no[16] = {};
     memcpy (no, colon + 1, min (strcspn (colon + 1, "."), sizeof no - 1));
-    int s = socket (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    s = socket (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (s < 0)
         return nullptr;
-    struct sockaddr_un sa = {};
-    sa.sun_family         = AF_UNIX;
+    sa.sun_family = AF_UNIX;
     snprintf (sa.sun_path, sizeof sa.sun_path, "/tmp/.X11-unix/X%s", no);
     if (connect (s, (struct sockaddr *) &sa, sizeof sa) < 0) {
         close (s);
         return nullptr;
     }
-    u8                cookie[64];
-    size_t            clen                = find_cookie (no, cookie, sizeof cookie);
-    static const char auth[]              = "MIT-MAGIC-COOKIE-1";
-    u8                hello[12 + 20 + 64] = {'l', 0, 11, 0, 0, 0};
-    size_t            hn                  = 12;
+    clen = find_cookie (no, cookie, sizeof cookie);
     if (clen) {
-        u16 a = 18, b = (u16) clen;
+        a = 18;
+        b = (u16) clen;
         memcpy (hello + 6, &a, 2);
         memcpy (hello + 8, &b, 2);
         memcpy (hello + 12, auth, 18);
         memcpy (hello + 32, cookie, clen);
         hn = 32 + ((clen + 3) & ~3ull);
     }
-    u8 head[8];
     if (send (s, hello, hn, MSG_NOSIGNAL) != (ssize_t) hn || !read_all (s, head, 8) || head[0] != 1) {
         close (s);
         return nullptr;
     }
-    size_t sn = (size_t) g16 (head + 6) * 4;
-    u8 *   su = (u8 *) calloc (1, sn + 8);
+    sn = (size_t) g16 (head + 6) * 4;
+    su = (u8 *) calloc (1, sn + 8);
     if (!su)
         die ("out of memory");
     if (!read_all (s, su, sn) || sn < 32) {
@@ -559,19 +624,20 @@ x11_open (const char * title, int width, int height)
         free (su);
         return nullptr;
     }
-    X * x = (X *) calloc (1, sizeof (X));
+    x = (X *) calloc (1, sizeof (X));
     if (!x)
         die ("out of memory");
-    x->sock    = s;
-    x->next_id = g32 (su + 4);
-    x->max_req = (u32) g16 (su + 18) * 4;
-    u32 vendor = g16 (su + 16), formats = su[21];
+    x->sock     = s;
+    x->next_id  = g32 (su + 4);
+    x->max_req  = (u32) g16 (su + 18) * 4;
+    vendor      = g16 (su + 16);
+    formats     = su[21];
     x->min_code = su[26];
     x->max_code = su[27];
-    size_t fo = 32 + ((vendor + 3) & ~3u), so = fo + formats * 8;
-    bool   fmt_ok = false;
-    for (size_t i = 0; i < formats && fo + i * 8 + 8 <= sn; i++)
-        if (su[fo + i * 8] == 24 && su[fo + i * 8 + 1] == 32)
+    fo          = 32 + ((vendor + 3) & ~3u);
+    so          = fo + formats * 8;
+    for (fmt_at = 0; fmt_at < formats && fo + fmt_at * 8 + 8 <= sn; fmt_at++)
+        if (su[fo + fmt_at * 8] == 24 && su[fo + fmt_at * 8 + 1] == 32)
             fmt_ok = true;
     if (su[22] != 0 || so + 40 > sn || !fmt_ok || su[so + 38] != 24) {
         fprintf (stderr, "cleaner: this X server does not offer ordinary 24-bit colour\n");
@@ -581,16 +647,17 @@ x11_open (const char * title, int width, int height)
         return nullptr;
     }
     x->root = g32 (su + so);
-    int sw = g16 (su + so + 20), sh = g16 (su + so + 22);
+    sw      = g16 (su + so + 20);
+    sh      = g16 (su + so + 22);
     free (su);
     x->win = {"x11", s, width, height, 1, false, false, {}, x_dispatch, x_timeout, x_ready, x_present, x_set_cursor, x_copy, x_nothing, x_nothing2, x_nothing, x_nothing};
 
     // Desktop scaling is announced as a font resolution in the resource database.
-    Req gp = rq (20);
+    gp = rq (20);
     p32 (p32 (p32 (p32 (p32 (gp, x->root), A_RESOURCE_MANAGER), A_STRING), 0), 100000);
-    const u8 * rm = x_reply (x, gp);
+    rm = x_reply (x, gp);
     if (rm && rm[1] == 8) {
-        const char * dpi = strstr ((const char *) rm + 32, "Xft.dpi:");
+        dpi = strstr ((const char *) rm + 32, "Xft.dpi:");
         if (dpi)
             x->win.scale = clamp ((float) strtol (dpi + 8, nullptr, 10) / 96, 0.75f, 4.f);
     }
@@ -605,7 +672,7 @@ x11_open (const char * title, int width, int height)
     x->net_name     = intern (x, "_NET_WM_NAME");
 
     x->window = x->next_id++;
-    Req cw    = rq (1);
+    cw        = rq (1);
     p32 (p32 (cw, x->window), x->root);
     p16 (p16 (p16 (p16 (p16 (p16 (cw, 0), 0), (u32) x->win.w), (u32) x->win.h), 0), 1);
     p32 (p32 (cw, 0), 0x10 | 0x800);
@@ -613,24 +680,24 @@ x11_open (const char * title, int width, int height)
     // key, button press/release, enter/leave, motion, exposure, structure
     p32 (cw, 0x1 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x8000 | 0x20000);
     x_send (x, cw);
-    x->gc  = x->next_id++;
-    Req gc = rq (55);
+    x->gc = x->next_id++;
+    gc    = rq (55);
     x_send (x, p32 (p32 (p32 (gc, x->gc), x->window), 0));
     set_property (x, x->window, A_WM_NAME, A_STRING, 8, title, strlen (title));
     set_property (x, x->window, x->net_name, x->utf8, 8, title, strlen (title));
     set_property (x, x->window, A_WM_CLASS, A_STRING, 8, "cleaner\0cleaner", 16);
     set_property (x, x->window, x->wm_protocols, A_ATOM, 32, &x->wm_delete, 1);
-    u32 hints[18] = {0x10, 0, 0, 0, 0, (u32) (720 * x->win.scale), (u32) (480 * x->win.scale)};
+    hints[5] = (u32) (720 * x->win.scale);
+    hints[6] = (u32) (480 * x->win.scale);
     set_property (x, x->window, A_WM_NORMAL_HINTS, A_WM_SIZE_HINTS, 32, hints, 18);
 
-    u32 font = x->next_id++;
-    Req of   = rq (45);
+    font = x->next_id++;
+    of   = rq (45);
     p16 (p16 (p32 (of, font), 6), 0);
     x_send (x, pbytes (of, "cursor", 6));
-    static const u16 glyph[CUR_COUNT] = {68, 60, 152, 108, 116};
-    for (int i = 0; i < CUR_COUNT; i++) {
+    for (i = 0; i < CUR_COUNT; i++) {
         x->cursors[i] = x->next_id++;
-        Req cg        = rq (94);
+        cg            = rq (94);
         p16 (p16 (p32 (p32 (p32 (cg, x->cursors[i]), font), font), glyph[i]), glyph[i] + 1u);
         p16 (p16 (p16 (cg, 0), 0), 0);        // black, with a white edge
         p16 (p16 (p16 (cg, 0xffff), 0xffff), 0xffff);
@@ -642,10 +709,9 @@ x11_open (const char * title, int width, int height)
     while (x->waiting && !x->win.closed)
         x_pump (x, true);
     take_keys (x);
-    Req mp = rq (8);
+    mp = rq (8);
     x_send (x, p32 (mp, x->window));
     x->redraw_all = true;
-    Event e       = {};
     e.type        = EV_RESIZE;
     x->win.events.push (e);
     return &x->win;

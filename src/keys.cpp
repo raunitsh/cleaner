@@ -1,25 +1,22 @@
 // Keysyms: what a key means, and reading them from a Wayland keymap.
 #include "window.h"
 
+struct KeyPair {
+    u32 from, to;
+};
+
+struct NamedSym {
+    const char * name;
+    u32          sym;
+};
+
 u32
 keysym_char (u32 k)
 {
-    if ((k >= 0x20 && k < 0x7f) || (k >= 0xa0 && k <= 0xff))
-        return k;
-    if ((k & 0xff000000) == 0x01000000)
-        return k & 0xffffff;
-    if (k >= 0xffaa && k <= 0xffb9)
-        return k - 0xff80;        // keypad digits and operators
-    if (k == 0x20ac)
-        return k;
-    // Keysyms older than Unicode, for the layouts that still use them.
-    static const u16 cyrillic[32] = {0x44e, 0x430, 0x431, 0x446, 0x434, 0x435, 0x444, 0x433, 0x445, 0x438, 0x439, 0x43a, 0x43b, 0x43c, 0x43d, 0x43e,
-                                     0x43f, 0x44f, 0x440, 0x441, 0x442, 0x443, 0x436, 0x432, 0x44c, 0x44b, 0x437, 0x448, 0x44d, 0x449, 0x447, 0x44a};
-    if (k >= 0x6c0 && k <= 0x6df)
-        return cyrillic[k - 0x6c0];
-    if (k >= 0x6e0 && k <= 0x6ff)
-        return cyrillic[k - 0x6e0] - 0x20u;
-    static const u16 other[][2] = {
+    const KeyPair *      o;
+    static const u16     cyrillic[32] = {0x44e, 0x430, 0x431, 0x446, 0x434, 0x435, 0x444, 0x433, 0x445, 0x438, 0x439, 0x43a, 0x43b, 0x43c, 0x43d, 0x43e,
+                                         0x43f, 0x44f, 0x440, 0x441, 0x442, 0x443, 0x436, 0x432, 0x44c, 0x44b, 0x437, 0x448, 0x44d, 0x449, 0x447, 0x44a};
+    static const KeyPair other[]      = {
         {0x6a3, 0x451},
         {0x6b3, 0x401},
         {0x6a4, 0x454},
@@ -75,29 +72,42 @@ keysym_char (u32 k)
         {0x2a9, 0x130},
         {0x2b9, 0x131},
     };
-    for (auto & o : other)
-        if (o[0] == k)
-            return o[1];
+
+    if ((k >= 0x20 && k < 0x7f) || (k >= 0xa0 && k <= 0xff))
+        return k;
+    if ((k & 0xff000000) == 0x01000000)
+        return k & 0xffffff;
+    if (k >= 0xffaa && k <= 0xffb9)
+        return k - 0xff80;        // keypad digits and operators
+    if (k == 0x20ac)
+        return k;
+    // Keysyms older than Unicode, for the layouts that still use them.
+    if (k >= 0x6c0 && k <= 0x6df)
+        return cyrillic[k - 0x6c0];
+    if (k >= 0x6e0 && k <= 0x6ff)
+        return cyrillic[k - 0x6e0] - 0x20u;
+    for (o = other; o < array_end (other); o++)
+        if (o->from == k)
+            return o->to;
     return 0;
 }
 
 u32
 keypad (u32 sym)
 {
-    static const u32 pad[][2] = {{0xff95, KEY_HOME}, {0xff96, KEY_LEFT}, {0xff97, KEY_UP}, {0xff98, KEY_RIGHT}, {0xff99, KEY_DOWN}, {0xff9a, KEY_PGUP}, {0xff9b, KEY_PGDN}, {0xff9c, KEY_END}, {0xff9f, KEY_DELETE}, {0xff8d, KEY_ENTER}};
-    for (auto & p : pad)
-        if (p[0] == sym)
-            return p[1];
+    static const KeyPair pad[] = {{0xff95, KEY_HOME}, {0xff96, KEY_LEFT}, {0xff97, KEY_UP}, {0xff98, KEY_RIGHT}, {0xff99, KEY_DOWN}, {0xff9a, KEY_PGUP}, {0xff9b, KEY_PGDN}, {0xff9c, KEY_END}, {0xff9f, KEY_DELETE}, {0xff8d, KEY_ENTER}};
+    const KeyPair *      p;
+
+    for (p = pad; p < array_end (pad); p++)
+        if (p->from == sym)
+            return p->to;
     return sym;
 }
 
 static u32
 sym_from_name (const char * s, size_t n)
 {
-    static const struct {
-        const char * name;
-        u32          sym;
-    } named[] = {
+    static const NamedSym named[] = {
         {"space", 32},
         {"exclam", 33},
         {"quotedbl", 34},
@@ -173,6 +183,13 @@ sym_from_name (const char * s, size_t n)
         "Otilde Odiaeresis multiply Oslash Ugrave Uacute Ucircumflex Udiaeresis Yacute THORN ssharp agrave aacute acircumflex atilde "
         "adiaeresis aring ae ccedilla egrave eacute ecircumflex ediaeresis igrave iacute icircumflex idiaeresis eth ntilde ograve "
         "oacute ocircumflex otilde odiaeresis division oslash ugrave uacute ucircumflex udiaeresis yacute thorn ydiaeresis ";
+    size_t           i, m;
+    char             c;
+    const NamedSym * k;
+    const char *     p;
+    u32              v    = 0;
+    u32              code = 0xa0;
+
     if (n == 1)
         return (u8) s[0];
     if (n > 2 && s[0] == '0' && s[1] == 'x')
@@ -180,9 +197,8 @@ sym_from_name (const char * s, size_t n)
     if (n == 4 && !memcmp (s, "KP_", 3) && s[3] >= '0' && s[3] <= '9')
         return 0xffb0 + (u32) (s[3] - '0');
     if (n >= 5 && n <= 7 && s[0] == 'U') {
-        u32 v = 0;
-        for (size_t i = 1; i < n; i++) {
-            char c = lower (s[i]);
+        for (i = 1; i < n; i++) {
+            c = lower (s[i]);
             if (c >= '0' && c <= '9')
                 v = v << 4 | (u32) (c - '0');
             else if (c >= 'a' && c <= 'f')
@@ -192,12 +208,11 @@ sym_from_name (const char * s, size_t n)
         }
         return 0x01000000 | v;
     }
-    for (auto & k : named)
-        if (strlen (k.name) == n && !memcmp (k.name, s, n))
-            return k.sym;
-    u32 code = 0xa0;
-    for (const char * p = latin1; *p; code++) {
-        size_t m = strcspn (p, " ");
+    for (k = named; k < array_end (named); k++)
+        if (strlen (k->name) == n && !memcmp (k->name, s, n))
+            return k->sym;
+    for (p = latin1; *p; code++) {
+        m = strcspn (p, " ");
         if (m == n && !memcmp (p, s, n))
             return code;
         p += m + 1;
@@ -216,26 +231,34 @@ ident (char c)
 void
 xkb_parse (const char * text, u32 syms[256][4][4])
 {
-    memset (syms, 0, 256 * sizeof syms[0]);
     struct Code {
         char name[8];
         u32  code;
     };
-    Vec<Code>    codes = {};
-    const char * sym   = strstr (text, "xkb_symbols");
-    const char * p     = strstr (text, "xkb_keycodes");
-    const char * stop  = strstr (text, "xkb_types");
+    const char *sym, *p, *stop, *e, *v, *open, *q;
+    Code        c;
+    size_t      n, i;
+    u32         code, group, g, level;
+    char        word[16];
+    bool        list_is_syms;
+    int         depth, braces;
+    Vec<Code>   codes = {};
+
+    memset (syms, 0, 256 * sizeof syms[0]);
+    sym  = strstr (text, "xkb_symbols");
+    p    = strstr (text, "xkb_keycodes");
+    stop = strstr (text, "xkb_types");
     if (!sym || !p)
         return;
     if (!stop)
         stop = sym;
     while ((p = strchr (p, '<')) && p < stop) {
-        const char * e = strchr (p, '>');
+        e = strchr (p, '>');
         if (!e)
             break;
-        Code         c = {};
-        size_t       n = (size_t) (e - p - 1);
-        const char * v = e + 1;
+        c = {};
+        n = (size_t) (e - p - 1);
+        v = e + 1;
         while (*v == ' ' || *v == '\t')
             v++;
         if (n < sizeof c.name && *v == '=') {        // "alias <X> = <Y>" has no number and yields 0
@@ -254,21 +277,21 @@ xkb_parse (const char * text, u32 syms[256][4][4])
     p = sym;
     while ((p = strstr (p, "key <"))) {
         p += 5;
-        const char * e    = strchr (p, '>');
-        const char * open = e ? strchr (e, '{') : nullptr;
+        e    = strchr (p, '>');
+        open = e ? strchr (e, '{') : nullptr;
         if (!open)
             break;
-        u32 code = 0;
-        for (size_t i = 0; i < codes.n; i++)
+        code = 0;
+        for (i = 0; i < codes.n; i++)
             if (strlen (codes[i].name) == (size_t) (e - p) && !memcmp (codes[i].name, p, (size_t) (e - p)))
                 code = codes[i].code;
-        p                 = open + 1;
-        u32  group        = 0;
-        char word[16]     = {};
-        bool list_is_syms = true;
-        for (int depth = 1; *p && depth > 0;) {
+        p     = open + 1;
+        group = 0;
+        memset (word, 0, sizeof word);
+        list_is_syms = true;
+        for (depth = 1; *p && depth > 0;) {
             if (*p == '"') {        // type names may contain anything
-                const char * q = strchr (p + 1, '"');
+                q = strchr (p + 1, '"');
                 if (!q)
                     return codes.release ();
                 p = q + 1;
@@ -277,7 +300,7 @@ xkb_parse (const char * text, u32 syms[256][4][4])
             else if (*p == '}')
                 depth--, p++;
             else if (ident (*p)) {
-                size_t n = 0;
+                n = 0;
                 while (ident (p[n]))
                     n++;
                 memset (word, 0, sizeof word);
@@ -287,7 +310,7 @@ xkb_parse (const char * text, u32 syms[256][4][4])
                     p++;
                     while (*p && !(*p >= '0' && *p <= '9') && *p != ']')
                         p++;
-                    u32 g        = (u32) strtoul (p, nullptr, 10);
+                    g            = (u32) strtoul (p, nullptr, 10);
                     list_is_syms = !strcmp (word, "symbols");
                     if (list_is_syms && g)
                         group = g - 1;
@@ -298,8 +321,8 @@ xkb_parse (const char * text, u32 syms[256][4][4])
                 }
             } else if (*p == '[') {
                 p++;
-                u32 level  = 0;
-                int braces = 0;
+                level  = 0;
+                braces = 0;
                 while (*p && *p != ']') {
                     if (*p == '{')
                         braces++, p++;
@@ -308,7 +331,7 @@ xkb_parse (const char * text, u32 syms[256][4][4])
                     else if (*p == ',')
                         level += braces == 0, p++;
                     else if (ident (*p)) {
-                        size_t n = 0;
+                        n = 0;
                         while (ident (p[n]))
                             n++;
                         if (code && list_is_syms && group < 4 && level < 4 && !syms[code][group][level])
