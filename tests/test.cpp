@@ -291,6 +291,9 @@ static void test_trash() {
     put("home/user/a/same", 200);
     put("home/user/docs/changing", 50);
     put("outside/file", 10);
+    // Creating the trash in here must also update the folder's own date.
+    const struct timespec old[2] = {{1000000000, 0}, {1000000000, 0}};
+    CHECK(utimensat(AT_FDCWD, home, old, 0) == 0);
     static Scan s;
     CHECK(scan_start(&s, tmp, -1, err, sizeof err));
     scan_wait(&s);
@@ -490,7 +493,7 @@ static void test_edits() {
             tree_move(t, n, a, track, 1);
             break;
         case 2: // delete, sometimes
-            if (rnd() % 3) break;
+            if (rnd() % 3 || t->nodes[n].parent == 0) break; // the picks above need something left
             snprintf(b, sizeof b, "rm -rf '%s'", pn.d);
             ok = system(b) == 0;
             tree_remove(t, n, track, 1);

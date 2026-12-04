@@ -439,6 +439,7 @@ static u32 ensure(Tree *t, const char *path, bool make_last, u32 **track, int nt
             if (lstat(part.d, &st) == 0 && (u64)st.st_dev == t->dev && len <= 255 && tree_has_room(t, t->nodes[cur].count + 1ull, len + 1)) {
                 next = insert(t, cur, node_from_stat(nm, &st, t->dev), nm, track, ntrack);
                 note_link(t, next, &st);
+                restat(t, cur);
             }
         }
         cur = next;
